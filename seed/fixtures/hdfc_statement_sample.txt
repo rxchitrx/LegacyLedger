@@ -1,0 +1,6 @@
+HDFC Bank Ltd. — Account Statement (Synthetic Demo Fixture)
+Account Holder: Priya Nair
+Account No: 5010099881234
+Branch: Indiranagar, Bengaluru
+Nominee Name: Meera Rao
+Statement Date: 2026-12-01

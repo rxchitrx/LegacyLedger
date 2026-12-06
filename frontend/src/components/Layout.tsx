@@ -2,33 +2,28 @@ import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Bell,
   BookOpen,
-  FileCheck,
+  ClipboardList,
   FileText,
   FolderLock,
   Landmark,
   LogOut,
-  ScanSearch,
   Shield,
-  ClipboardList,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { VetoBanner } from "./VetoBanner";
 
 const OWNER_NAV = [
-  { to: "/owner/estate", label: "Estate & Assets", icon: Landmark },
-  { to: "/owner/documents", label: "Documents Vault", icon: FolderLock },
-  { to: "/owner/extractions", label: "Extraction Review", icon: ScanSearch },
-  { to: "/owner/alerts", label: "Release & Veto", icon: Bell },
-  { to: "/owner/release-summary", label: "Release Summary", icon: FileCheck },
-  { to: "/owner/privacy", label: "Privacy & Audit", icon: Shield },
+  { to: "/owner/estate", label: "My Estate", icon: Landmark },
+  { to: "/owner/documents", label: "Documents & Imports", icon: FolderLock },
+  { to: "/owner/alerts", label: "Estate Release", icon: Bell },
+  { to: "/owner/privacy", label: "Privacy & Activity", icon: Shield },
 ];
 
 const CLAIMANT_NAV = [
-  { to: "/claimant/assets", label: "Assigned Claims", icon: ClipboardList },
-  { to: "/claimant/release-requests", label: "Release Requests", icon: FileText },
-  { to: "/claimant/guidance", label: "Guidance Q&A", icon: BookOpen },
-  { to: "/claimant/release-summary", label: "Release Summary", icon: FileCheck },
-  { to: "/claimant/privacy", label: "Privacy & Audit", icon: Shield },
+  { to: "/claimant/assets", label: "My Claims", icon: ClipboardList },
+  { to: "/claimant/release-requests", label: "File Release Request", icon: FileText },
+  { to: "/claimant/guidance", label: "Rules & Q&A", icon: BookOpen },
+  { to: "/claimant/privacy", label: "Privacy & Activity", icon: Shield },
 ];
 
 export function Layout() {

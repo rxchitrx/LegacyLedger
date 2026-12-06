@@ -35,7 +35,22 @@ export function PrivacyAuditPage() {
     setNotice(null);
     try {
       const res = await api.submitPrivacyRequest({ request_type: requestType, reason });
-      setNotice(`Recorded ${res.request_type} request for actor ${res.actor_ref}.`);
+      if (res.request_type === "DATA_EXPORT" && res.export_bundle) {
+        const blob = new Blob([JSON.stringify(res.export_bundle, null, 2)], {
+          type: "application/json",
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `legacyledger_data_export_${res.actor_ref.replace(":", "_")}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        setNotice(`Downloaded DPDP data export JSON for ${res.actor_ref}.`);
+      } else {
+        setNotice(`Recorded ${res.request_type} request for actor ${res.actor_ref}.`);
+      }
       setReason("");
       await loadAudit();
     } catch (err) {

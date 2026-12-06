@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Edit3, Plus, Check, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Edit3, Plus, Check, X, Users, ShieldCheck, Percent } from "lucide-react";
 import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import type { OwnerAsset, OwnerEstateResponse } from "../../types";
+import { humanLabel } from "../../utils/labels";
 
 const ASSET_TYPES = [
   "BANK_ACCOUNT",
@@ -14,7 +15,9 @@ const ASSET_TYPES = [
   "PPF_EPF",
 ];
 
-const CLAIM_ROUTES = ["NOMINEE", "JOINT_HOLDER", "LEGAL_HEIR", "EXECUTOR"];
+const CLAIM_ROUTES = ["STATUTORY_NOMINEE", "JOINT_HOLDER", "LEGAL_HEIR", "NOMINEE"];
+
+type AssetTab = "nominations" | "designations" | "ownership";
 
 export function OwnerEstatePage() {
   const [data, setData] = useState<OwnerEstateResponse | null>(null);
@@ -23,6 +26,8 @@ export function OwnerEstatePage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [expandedAssetId, setExpandedAssetId] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<AssetTab>("nominations");
+  const [showAddForm, setShowAddForm] = useState(false);
   const [showAddAsset, setShowAddAsset] = useState(false);
 
   // Create asset state
@@ -36,9 +41,9 @@ export function OwnerEstatePage() {
   const [editAssetType, setEditAssetType] = useState<string>("");
   const [editAccountMask, setEditAccountMask] = useState<string>("");
 
-  // Sub-record forms (scoped to expanded asset)
+  // Sub-record forms (start blank so nothing looks pre-assigned)
   const [ownerPersonId, setOwnerPersonId] = useState<string>("");
-  const [ownershipShare, setOwnershipShare] = useState<string>("100");
+  const [ownershipShare, setOwnershipShare] = useState<string>("50");
 
   const [nomineePersonId, setNomineePersonId] = useState<string>("");
   const [allocationPct, setAllocationPct] = useState<string>("100");
@@ -46,7 +51,7 @@ export function OwnerEstatePage() {
   const [appointeePersonId, setAppointeePersonId] = useState<string>("");
 
   const [claimantPersonId, setClaimantPersonId] = useState<string>("");
-  const [claimRoute, setClaimRoute] = useState<string>("NOMINEE");
+  const [claimRoute, setClaimRoute] = useState<string>("STATUTORY_NOMINEE");
 
   const loadEstate = async () => {
     try {
@@ -54,12 +59,6 @@ export function OwnerEstatePage() {
       setData(res);
       if (!institutionId && res.institutions.length > 0) {
         setInstitutionId(String(res.institutions[0].institution_id));
-      }
-      if (!ownerPersonId && res.people.length > 0) {
-        const firstId = String(res.people[0].person_id);
-        setOwnerPersonId(firstId);
-        setNomineePersonId(firstId);
-        setClaimantPersonId(firstId);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load estate");
@@ -75,6 +74,22 @@ export function OwnerEstatePage() {
   const isFrozen =
     data?.estate?.status === "RELEASE_APPROVED" || data?.estate?.status === "ARCHIVED";
 
+  const toggleExpand = (assetId: number) => {
+    if (expandedAssetId === assetId) {
+      setExpandedAssetId(null);
+    } else {
+      setExpandedAssetId(assetId);
+      setActiveTab("nominations");
+      setShowAddForm(false);
+    }
+  };
+
+  const switchTab = (tab: AssetTab) => {
+    setActiveTab(tab);
+    setShowAddForm(false);
+    setError(null);
+  };
+
   const handleCreateAsset = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreating(true);
@@ -88,8 +103,11 @@ export function OwnerEstatePage() {
       });
       setRawIdentifier("");
       setShowAddAsset(false);
-      setNotice(`Registered asset #${res.asset_id}. Raw identifier hashed with HMAC-SHA-256.`);
       await loadEstate();
+      setExpandedAssetId(res.asset_id);
+      setActiveTab("nominations");
+      setShowAddForm(true);
+      setNotice(`Saved asset #${res.asset_id}. Next: add a nominee and designate a claimant below.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create asset");
     } finally {
@@ -121,6 +139,7 @@ export function OwnerEstatePage() {
 
   const handleAddOwnership = async (e: React.FormEvent, assetId: number) => {
     e.preventDefault();
+    if (!ownerPersonId) return;
     setError(null);
     setNotice(null);
     try {
@@ -128,7 +147,9 @@ export function OwnerEstatePage() {
         person_id: Number(ownerPersonId),
         ownership_share: Number(ownershipShare),
       });
-      setNotice(`Added ownership share to asset #${assetId}.`);
+      setOwnerPersonId("");
+      setShowAddForm(false);
+      setNotice(`Added co-holder share to asset #${assetId}.`);
       await loadEstate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add ownership share");
@@ -137,6 +158,7 @@ export function OwnerEstatePage() {
 
   const handleAddNomination = async (e: React.FormEvent, assetId: number) => {
     e.preventDefault();
+    if (!nomineePersonId) return;
     setError(null);
     setNotice(null);
     try {
@@ -146,9 +168,11 @@ export function OwnerEstatePage() {
         allocation_pct: Number(allocationPct),
         is_minor: isMinor,
       });
-      setNotice(`Added nomination to asset #${assetId}.`);
+      setNomineePersonId("");
       setIsMinor(false);
       setAppointeePersonId("");
+      setShowAddForm(false);
+      setNotice(`Added nomination to asset #${assetId}.`);
       await loadEstate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add nomination");
@@ -157,6 +181,7 @@ export function OwnerEstatePage() {
 
   const handleAddDesignation = async (e: React.FormEvent, assetId: number) => {
     e.preventDefault();
+    if (!claimantPersonId) return;
     setError(null);
     setNotice(null);
     try {
@@ -164,25 +189,40 @@ export function OwnerEstatePage() {
         claimant_person_id: Number(claimantPersonId),
         claim_route: claimRoute,
       });
-      setNotice(`Added claimant designation to asset #${assetId}.`);
+      setClaimantPersonId("");
+      setShowAddForm(false);
+      setNotice(`Designated claimant on asset #${assetId}.`);
       await loadEstate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add designation");
     }
   };
 
+  const totalAssets = data?.assets.length ?? 0;
+  const assetsWithClaimant = data
+    ? data.assets.filter((a) => data.designations.some((d) => d.asset_id === a.asset_id)).length
+    : 0;
+  const estateStatus = data?.estate?.status;
+  const statusHint = isFrozen
+    ? "Released — records are permanently locked"
+    : estateStatus === "RELEASE_PENDING"
+    ? "Release request in waiting window"
+    : "Private to you until released";
+
   return (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E4E4E7] pb-4 mb-6">
         <div>
           <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-            OWNER ESTATE REGISTRY
-            {data?.estate ? ` · ESTATE #${data.estate.estate_id}` : ""}
+            OWNER PORTAL
           </div>
           <div className="mt-1 flex items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">Estate & Assets</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">My Estate</h1>
             {data?.estate && <StatusBadge status={data.estate.status} />}
           </div>
+          <p className="mt-1 text-xs text-[#71717A]">
+            Register your accounts here, record bank nominees, and choose who receives access after release.
+          </p>
         </div>
 
         <button
@@ -196,6 +236,44 @@ export function OwnerEstatePage() {
         </button>
       </div>
 
+      {data?.estate && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+          <div className="card-ledger p-4">
+            <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+              Estate Status
+            </div>
+            <div className="mt-1 text-base font-semibold text-[#09090B]">
+              {humanLabel(estateStatus)}
+            </div>
+            <div className="mt-0.5 text-xs text-[#71717A]">{statusHint}</div>
+          </div>
+
+          <div className="card-ledger p-4">
+            <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+              Registered Assets
+            </div>
+            <div className="mt-1 text-base font-semibold text-[#09090B] tabular-nums">
+              {totalAssets}
+            </div>
+            <div className="mt-0.5 text-xs text-[#71717A]">
+              Accounts & policies in your estate vault
+            </div>
+          </div>
+
+          <div className="card-ledger p-4">
+            <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+              Claimant Assigned
+            </div>
+            <div className="mt-1 text-base font-semibold text-[#09090B] tabular-nums">
+              {assetsWithClaimant} / {totalAssets} ready
+            </div>
+            <div className="mt-0.5 text-xs text-[#71717A]">
+              Assets unlocked for a claimant after release
+            </div>
+          </div>
+        </div>
+      )}
+
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
       {notice && (
@@ -208,8 +286,8 @@ export function OwnerEstatePage() {
       )}
 
       {isFrozen && (
-        <div className="mb-6 border-2 border-[#09090B] bg-[#F8F8F9] px-4 py-3 font-mono text-xs">
-          ESTATE FROZEN ({data?.estate?.status}): New asset creation is locked.
+        <div className="mb-6 border-2 border-[#09090B] bg-[#F8F8F9] px-4 py-3 text-xs">
+          <strong>Estate locked ({humanLabel(estateStatus)}):</strong> Asset records, nominees, and claimant designations are permanently frozen after release.
         </div>
       )}
 
@@ -249,7 +327,7 @@ export function OwnerEstatePage() {
               >
                 {ASSET_TYPES.map((t) => (
                   <option key={t} value={t}>
-                    {t}
+                    {humanLabel(t)}
                   </option>
                 ))}
               </select>
@@ -257,7 +335,7 @@ export function OwnerEstatePage() {
 
             <div>
               <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-                Raw Account / Folio / Policy ID
+                Account / Folio / Policy Number
               </label>
               <input
                 type="text"
@@ -273,7 +351,7 @@ export function OwnerEstatePage() {
 
           <div className="flex items-center justify-between pt-2">
             <span className="text-[11px] text-[#71717A]">
-              Stored as masked display value + PostgreSQL pgcrypto HMAC-SHA-256 hash.
+              Saved as masked display value + PostgreSQL pgcrypto HMAC-SHA-256 hash.
             </span>
             <button type="submit" disabled={creating} className="btn-primary">
               {creating ? "REGISTERING..." : "SAVE ASSET"}
@@ -286,47 +364,43 @@ export function OwnerEstatePage() {
         <div className="font-mono text-xs text-[#71717A]">LOADING ESTATE LEDGER...</div>
       ) : !data || data.assets.length === 0 ? (
         <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
-          No assets registered in this estate yet.
+          No assets registered in this estate yet. Click <strong>Register Asset</strong> above to add one.
         </div>
       ) : (
         <div className="space-y-4">
           {data.assets.map((asset) => {
             const isExpanded = expandedAssetId === asset.asset_id;
             const isEditing = editingAssetId === asset.asset_id;
-            const assetOwnership = data.ownership_shares.filter(
-              (o) => o.asset_id === asset.asset_id
-            );
-            const assetNominations = data.nominations.filter(
-              (n) => n.asset_id === asset.asset_id
-            );
-            const assetDesignations = data.designations.filter(
-              (d) => d.asset_id === asset.asset_id
-            );
+            const assetOwnership = data.ownership_shares.filter((o) => o.asset_id === asset.asset_id);
+            const assetNominations = data.nominations.filter((n) => n.asset_id === asset.asset_id);
+            const assetDesignations = data.designations.filter((d) => d.asset_id === asset.asset_id);
+
+            const totalNomPct = assetNominations.reduce((sum, n) => sum + Number(n.allocation_pct), 0);
+            const totalOwnPct = assetOwnership.reduce((sum, o) => sum + Number(o.ownership_share), 0);
+            const remainingNomPct = Math.max(0, Math.round((100 - totalNomPct) * 100) / 100);
 
             return (
-              <div key={asset.asset_id} className="card-ledger">
-                <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+              <div key={asset.asset_id} className="card-ledger overflow-hidden">
+                {/* Clean Asset Row Header */}
+                <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4 hover:bg-[#F8F8F9]/60">
                   <button
                     type="button"
-                    onClick={() =>
-                      setExpandedAssetId(isExpanded ? null : asset.asset_id)
-                    }
-                    className="flex items-center gap-3 text-left"
+                    onClick={() => toggleExpand(asset.asset_id)}
+                    className="flex items-center gap-3 text-left flex-1 min-w-0"
                   >
                     {isExpanded ? (
-                      <ChevronDown className="h-4 w-4 text-[#52525B]" />
+                      <ChevronDown className="h-4 w-4 text-[#52525B] shrink-0" />
                     ) : (
-                      <ChevronRight className="h-4 w-4 text-[#52525B]" />
+                      <ChevronRight className="h-4 w-4 text-[#52525B] shrink-0" />
                     )}
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs text-[#71717A]">
-                          #{asset.asset_id}
-                        </span>
-                        <span className="font-semibold text-sm">{asset.asset_type}</span>
-                        <span className="text-[#A1A1AA]">·</span>
-                        <span className="text-sm text-[#52525B]">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs text-[#71717A]">#{asset.asset_id}</span>
+                        <span className="font-semibold text-sm text-[#09090B]">
                           {asset.institution_name}
+                        </span>
+                        <span className="font-mono text-[11px] px-2 py-0.5 bg-[#F4F4F5] text-[#52525B]">
+                          {humanLabel(asset.asset_type)}
                         </span>
                       </div>
                       <div className="mt-0.5 font-mono text-xs text-[#71717A] tabular-nums">
@@ -335,14 +409,17 @@ export function OwnerEstatePage() {
                     </div>
                   </button>
 
-                  <div className="flex items-center gap-4">
-                    <div className="hidden sm:flex items-center gap-3 font-mono text-[11px] text-[#71717A]">
-                      <span>OWN: {assetOwnership.length}</span>
-                      <span>NOM: {assetNominations.length}</span>
-                      <span>DESIG: {assetDesignations.length}</span>
+                  <div className="flex items-center gap-3">
+                    <div className="hidden md:flex items-center gap-2 font-mono text-[11px]">
+                      <span className="px-2 py-1 border border-[#E4E4E7] bg-white text-[#52525B]">
+                        Nominated: {totalNomPct}%
+                      </span>
+                      <span className="px-2 py-1 border border-[#E4E4E7] bg-white text-[#52525B]">
+                        {assetDesignations.length} {assetDesignations.length === 1 ? "Claimant" : "Claimants"}
+                      </span>
                     </div>
 
-                    {!isEditing && (
+                    {!isEditing && !isFrozen && (
                       <button
                         type="button"
                         onClick={() => startEdit(asset)}
@@ -355,6 +432,7 @@ export function OwnerEstatePage() {
                   </div>
                 </div>
 
+                {/* Inline Edit Bar */}
                 {isEditing && (
                   <div className="px-5 py-3 bg-[#F8F8F9] border-t border-[#E4E4E7] flex flex-wrap items-end gap-3">
                     <div>
@@ -368,7 +446,7 @@ export function OwnerEstatePage() {
                       >
                         {ASSET_TYPES.map((t) => (
                           <option key={t} value={t}>
-                            {t}
+                            {humanLabel(t)}
                           </option>
                         ))}
                       </select>
@@ -403,212 +481,424 @@ export function OwnerEstatePage() {
                   </div>
                 )}
 
+                {/* Focused Tabbed Asset Detail Panel */}
                 {isExpanded && (
-                  <div className="border-t border-[#E4E4E7] bg-[#F8F8F9]/60 p-5 grid grid-cols-1 lg:grid-cols-3 gap-6">
-                    {/* Ownership Shares */}
-                    <div className="bg-white border border-[#E4E4E7] p-4 flex flex-col justify-between space-y-4">
-                      <div>
-                        <div className="font-mono text-[11px] uppercase tracking-wider font-semibold mb-3">
-                          Ownership Shares
-                        </div>
-                        {assetOwnership.length === 0 ? (
-                          <p className="text-xs text-[#71717A]">No ownership shares recorded.</p>
-                        ) : (
-                          <ul className="divide-y divide-[#E4E4E7] text-xs">
-                            {assetOwnership.map((o, idx) => (
-                              <li
-                                key={`${o.person_id}-${idx}`}
-                                className="py-2 flex items-center justify-between"
-                              >
-                                <span>{o.display_name || o.person_name || `Person #${o.person_id}`}</span>
-                                <span className="font-mono tabular-nums font-medium">
-                                  {o.ownership_share}%
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-
-                      <form
-                        onSubmit={(e) => handleAddOwnership(e, asset.asset_id)}
-                        className="pt-3 border-t border-[#E4E4E7] space-y-2"
+                  <div className="border-t border-[#E4E4E7] bg-[#FAFAFA]">
+                    {/* Tab Strip */}
+                    <div className="flex border-b border-[#E4E4E7] bg-white px-5 gap-6 overflow-x-auto">
+                      <button
+                        type="button"
+                        onClick={() => switchTab("nominations")}
+                        className={`py-3 text-xs font-mono uppercase tracking-wider border-b-2 flex items-center gap-2 whitespace-nowrap ${
+                          activeTab === "nominations"
+                            ? "border-[#09090B] text-[#09090B] font-semibold"
+                            : "border-transparent text-[#71717A] hover:text-[#09090B]"
+                        }`}
                       >
-                        <select
-                          value={ownerPersonId}
-                          onChange={(e) => setOwnerPersonId(e.target.value)}
-                          className="input-ledger text-xs py-1.5"
-                        >
-                          {data.people.map((p) => (
-                            <option key={p.person_id} value={p.person_id}>
-                              {p.display_name}
-                            </option>
-                          ))}
-                        </select>
-                        <div className="flex gap-2">
-                          <input
-                            type="number"
-                            min={0.01}
-                            max={100}
-                            step="0.01"
-                            required
-                            value={ownershipShare}
-                            onChange={(e) => setOwnershipShare(e.target.value)}
-                            placeholder="Share %"
-                            className="input-ledger font-mono text-xs py-1.5"
-                          />
-                          <button type="submit" className="btn-secondary py-1.5 shrink-0">
-                            Add
-                          </button>
-                        </div>
-                      </form>
+                        <Percent className="h-3.5 w-3.5" />
+                        Nominations ({totalNomPct}%)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => switchTab("designations")}
+                        className={`py-3 text-xs font-mono uppercase tracking-wider border-b-2 flex items-center gap-2 whitespace-nowrap ${
+                          activeTab === "designations"
+                            ? "border-[#09090B] text-[#09090B] font-semibold"
+                            : "border-transparent text-[#71717A] hover:text-[#09090B]"
+                        }`}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Claimant Access ({assetDesignations.length})
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => switchTab("ownership")}
+                        className={`py-3 text-xs font-mono uppercase tracking-wider border-b-2 flex items-center gap-2 whitespace-nowrap ${
+                          activeTab === "ownership"
+                            ? "border-[#09090B] text-[#09090B] font-semibold"
+                            : "border-transparent text-[#71717A] hover:text-[#09090B]"
+                        }`}
+                      >
+                        <Users className="h-3.5 w-3.5" />
+                        Ownership ({totalOwnPct}%)
+                      </button>
                     </div>
 
-                    {/* Nominations */}
-                    <div className="bg-white border border-[#E4E4E7] p-4 flex flex-col justify-between space-y-4">
-                      <div>
-                        <div className="font-mono text-[11px] uppercase tracking-wider font-semibold mb-3">
-                          Nominations
-                        </div>
-                        {assetNominations.length === 0 ? (
-                          <p className="text-xs text-[#71717A]">No nominees recorded.</p>
-                        ) : (
-                          <ul className="divide-y divide-[#E4E4E7] text-xs">
-                            {assetNominations.map((n, idx) => (
-                              <li key={`${n.nominee_person_id}-${idx}`} className="py-2 space-y-0.5">
-                                <div className="flex items-center justify-between">
-                                  <span className="font-medium">
-                                    {n.nominee_name || `Person #${n.nominee_person_id}`}
-                                  </span>
-                                  <span className="font-mono tabular-nums">
+                    {/* Tab Body */}
+                    <div className="p-5">
+                      {/* TAB 1: NOMINATIONS */}
+                      {activeTab === "nominations" && (
+                        <div className="space-y-4 max-w-2xl">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <h3 className="text-sm font-semibold text-[#09090B]">
+                                Registered Bank / Institution Nominees
+                              </h3>
+                              <p className="text-xs text-[#71717A] mt-0.5">
+                                Who is officially nominated on this account. Total allocation is capped at 100% by PostgreSQL.
+                              </p>
+                            </div>
+                            {!isFrozen && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAllocationPct(String(remainingNomPct > 0 ? remainingNomPct : 50));
+                                  setShowAddForm((v) => !v);
+                                }}
+                                className="btn-secondary text-xs py-1.5"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                {showAddForm ? "Cancel" : "Add Nominee"}
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Allocation Meter */}
+                          <div>
+                            <div className="flex justify-between font-mono text-[11px] text-[#52525B] mb-1">
+                              <span>{totalNomPct}% allocated</span>
+                              <span>{remainingNomPct}% remaining</span>
+                            </div>
+                            <div className="h-1.5 w-full bg-[#E4E4E7] overflow-hidden">
+                              <div
+                                className="h-full bg-[#09090B] transition-all"
+                                style={{ width: `${Math.min(100, totalNomPct)}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {assetNominations.length === 0 ? (
+                            <div className="bg-white border border-dashed border-[#D4D4D8] p-4 text-xs text-[#71717A]">
+                              No nominees added yet. Click <strong>Add Nominee</strong> to assign a nominee share.
+                            </div>
+                          ) : (
+                            <ul className="bg-white border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
+                              {assetNominations.map((n, idx) => (
+                                <li
+                                  key={`${n.nominee_person_id}-${idx}`}
+                                  className="px-4 py-3 flex items-center justify-between text-xs"
+                                >
+                                  <div>
+                                    <div className="font-medium text-[#09090B]">
+                                      {n.nominee_name || `Person #${n.nominee_person_id}`}
+                                    </div>
+                                    {n.is_minor && (
+                                      <div className="font-mono text-[10px] text-[#71717A] mt-0.5">
+                                        MINOR · ADULT APPOINTEE: {n.appointee_name || "NONE"}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className="font-mono font-semibold tabular-nums text-sm">
                                     {n.allocation_pct}%
                                   </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {showAddForm && (
+                            <form
+                              onSubmit={(e) => handleAddNomination(e, asset.asset_id)}
+                              className="bg-white border border-[#09090B] p-4 space-y-3"
+                            >
+                              <div className="font-mono text-[11px] uppercase font-semibold text-[#09090B]">
+                                New Nominee Entry
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
+                                    Nominee Person
+                                  </label>
+                                  <select
+                                    required
+                                    value={nomineePersonId}
+                                    onChange={(e) => setNomineePersonId(e.target.value)}
+                                    className="input-ledger text-xs py-1.5"
+                                  >
+                                    <option value="">Select person...</option>
+                                    {data.people.map((p) => (
+                                      <option key={p.person_id} value={p.person_id}>
+                                        {p.display_name}
+                                      </option>
+                                    ))}
+                                  </select>
                                 </div>
-                                {n.is_minor && (
-                                  <div className="font-mono text-[10px] text-[#71717A]">
-                                    MINOR · APPOINTEE: {n.appointee_name || "NONE"}
-                                  </div>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
+                                <div>
+                                  <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
+                                    Share Percentage (1 – 100)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0.01}
+                                    max={100}
+                                    step="0.01"
+                                    required
+                                    value={allocationPct}
+                                    onChange={(e) => setAllocationPct(e.target.value)}
+                                    className="input-ledger font-mono text-xs py-1.5"
+                                  />
+                                </div>
+                              </div>
 
-                      <form
-                        onSubmit={(e) => handleAddNomination(e, asset.asset_id)}
-                        className="pt-3 border-t border-[#E4E4E7] space-y-2"
-                      >
-                        <select
-                          value={nomineePersonId}
-                          onChange={(e) => setNomineePersonId(e.target.value)}
-                          className="input-ledger text-xs py-1.5"
-                        >
-                          {data.people.map((p) => (
-                            <option key={p.person_id} value={p.person_id}>
-                              {p.display_name}
-                            </option>
-                          ))}
-                        </select>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            min={0.01}
-                            max={100}
-                            step="0.01"
-                            required
-                            value={allocationPct}
-                            onChange={(e) => setAllocationPct(e.target.value)}
-                            placeholder="Alloc %"
-                            className="input-ledger font-mono text-xs py-1.5"
-                          />
-                          <label className="flex items-center gap-1.5 text-xs whitespace-nowrap">
-                            <input
-                              type="checkbox"
-                              checked={isMinor}
-                              onChange={(e) => setIsMinor(e.target.checked)}
-                            />
-                            Minor
-                          </label>
-                        </div>
-                        {isMinor && (
-                          <select
-                            value={appointeePersonId}
-                            onChange={(e) => setAppointeePersonId(e.target.value)}
-                            className="input-ledger text-xs py-1.5"
-                            required
-                          >
-                            <option value="">Select appointee...</option>
-                            {data.people.map((p) => (
-                              <option key={p.person_id} value={p.person_id}>
-                                {p.display_name}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        <button type="submit" className="btn-secondary w-full py-1.5">
-                          Add Nomination
-                        </button>
-                      </form>
-                    </div>
+                              <label className="flex items-center gap-2 text-xs text-[#09090B]">
+                                <input
+                                  type="checkbox"
+                                  checked={isMinor}
+                                  onChange={(e) => setIsMinor(e.target.checked)}
+                                />
+                                Nominee is a minor (&lt; 18) — requires an adult appointee (ADR 0016)
+                              </label>
 
-                    {/* Designations */}
-                    <div className="bg-white border border-[#E4E4E7] p-4 flex flex-col justify-between space-y-4">
-                      <div>
-                        <div className="font-mono text-[11px] uppercase tracking-wider font-semibold mb-3">
-                          Claimant Designations
+                              {isMinor && (
+                                <div>
+                                  <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
+                                    Adult Appointee
+                                  </label>
+                                  <select
+                                    value={appointeePersonId}
+                                    onChange={(e) => setAppointeePersonId(e.target.value)}
+                                    className="input-ledger text-xs py-1.5"
+                                    required
+                                  >
+                                    <option value="">Select adult appointee...</option>
+                                    {data.people.map((p) => (
+                                      <option key={p.person_id} value={p.person_id}>
+                                        {p.display_name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+
+                              <div className="flex justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAddForm(false)}
+                                  className="btn-secondary text-xs py-1.5"
+                                >
+                                  Cancel
+                                </button>
+                                <button type="submit" className="btn-primary text-xs py-1.5">
+                                  Save Nominee
+                                </button>
+                              </div>
+                            </form>
+                          )}
                         </div>
-                        {assetDesignations.length === 0 ? (
-                          <p className="text-xs text-[#71717A]">No claimants designated.</p>
-                        ) : (
-                          <ul className="divide-y divide-[#E4E4E7] text-xs">
-                            {assetDesignations.map((d, idx) => (
-                              <li
-                                key={`${d.claimant_person_id}-${idx}`}
-                                className="py-2 flex items-center justify-between gap-2"
+                      )}
+
+                      {/* TAB 2: CLAIMANT DESIGNATIONS */}
+                      {activeTab === "designations" && (
+                        <div className="space-y-4 max-w-2xl">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <h3 className="text-sm font-semibold text-[#09090B]">
+                                Post-Release Claimant Access
+                              </h3>
+                              <p className="text-xs text-[#71717A] mt-0.5">
+                                Who LegacyLedger will unlock this asset for after estate release, and via which legal claim route.
+                              </p>
+                            </div>
+                            {!isFrozen && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAddForm((v) => !v)}
+                                className="btn-secondary text-xs py-1.5"
                               >
-                                <span>
-                                  {d.claimant_name || `Person #${d.claimant_person_id}`}
-                                </span>
-                                <StatusBadge status={d.claim_route} />
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
+                                <Plus className="h-3.5 w-3.5" />
+                                {showAddForm ? "Cancel" : "Designate Claimant"}
+                              </button>
+                            )}
+                          </div>
 
-                      <form
-                        onSubmit={(e) => handleAddDesignation(e, asset.asset_id)}
-                        className="pt-3 border-t border-[#E4E4E7] space-y-2"
-                      >
-                        <select
-                          value={claimantPersonId}
-                          onChange={(e) => setClaimantPersonId(e.target.value)}
-                          className="input-ledger text-xs py-1.5"
-                        >
-                          {data.people.map((p) => (
-                            <option key={p.person_id} value={p.person_id}>
-                              {p.display_name}
-                            </option>
-                          ))}
-                        </select>
-                        <div className="flex gap-2">
-                          <select
-                            value={claimRoute}
-                            onChange={(e) => setClaimRoute(e.target.value)}
-                            className="input-ledger font-mono text-xs py-1.5"
-                          >
-                            {CLAIM_ROUTES.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                          </select>
-                          <button type="submit" className="btn-secondary py-1.5 shrink-0">
-                            Add
-                          </button>
+                          {assetDesignations.length === 0 ? (
+                            <div className="bg-white border border-dashed border-[#D4D4D8] p-4 text-xs text-[#71717A]">
+                              No claimant designated yet. Unassigned assets are safely marked <strong>DEFERRED</strong> at release.
+                            </div>
+                          ) : (
+                            <ul className="bg-white border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
+                              {assetDesignations.map((d, idx) => (
+                                <li
+                                  key={`${d.claimant_person_id}-${idx}`}
+                                  className="px-4 py-3 flex items-center justify-between text-xs"
+                                >
+                                  <span className="font-medium text-[#09090B]">
+                                    {d.claimant_name || `Person #${d.claimant_person_id}`}
+                                  </span>
+                                  <StatusBadge status={d.claim_route} />
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {showAddForm && (
+                            <form
+                              onSubmit={(e) => handleAddDesignation(e, asset.asset_id)}
+                              className="bg-white border border-[#09090B] p-4 space-y-3"
+                            >
+                              <div className="font-mono text-[11px] uppercase font-semibold text-[#09090B]">
+                                Designate Claimant
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
+                                    Claimant Person
+                                  </label>
+                                  <select
+                                    required
+                                    value={claimantPersonId}
+                                    onChange={(e) => setClaimantPersonId(e.target.value)}
+                                    className="input-ledger text-xs py-1.5"
+                                  >
+                                    <option value="">Select claimant...</option>
+                                    {data.people.map((p) => (
+                                      <option key={p.person_id} value={p.person_id}>
+                                        {p.display_name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
+                                    Claim Route
+                                  </label>
+                                  <select
+                                    value={claimRoute}
+                                    onChange={(e) => setClaimRoute(e.target.value)}
+                                    className="input-ledger font-mono text-xs py-1.5"
+                                  >
+                                    {CLAIM_ROUTES.map((r) => (
+                                      <option key={r} value={r}>
+                                        {humanLabel(r)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+                              <div className="flex justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAddForm(false)}
+                                  className="btn-secondary text-xs py-1.5"
+                                >
+                                  Cancel
+                                </button>
+                                <button type="submit" className="btn-primary text-xs py-1.5">
+                                  Save Designation
+                                </button>
+                              </div>
+                            </form>
+                          )}
                         </div>
-                      </form>
+                      )}
+
+                      {/* TAB 3: OWNERSHIP SHARES */}
+                      {activeTab === "ownership" && (
+                        <div className="space-y-4 max-w-2xl">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <h3 className="text-sm font-semibold text-[#09090B]">
+                                Current Account Holders
+                              </h3>
+                              <p className="text-xs text-[#71717A] mt-0.5">
+                                Who owns this account right now while the owner is alive. Only add another person for joint accounts.
+                              </p>
+                            </div>
+                            {!isFrozen && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAddForm((v) => !v)}
+                                className="btn-secondary text-xs py-1.5"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                {showAddForm ? "Cancel" : "Add Co-Holder"}
+                              </button>
+                            )}
+                          </div>
+
+                          {assetOwnership.length === 0 ? (
+                            <div className="bg-white border border-dashed border-[#D4D4D8] p-4 text-xs text-[#71717A]">
+                              No ownership shares recorded yet.
+                            </div>
+                          ) : (
+                            <ul className="bg-white border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
+                              {assetOwnership.map((o, idx) => (
+                                <li
+                                  key={`${o.person_id}-${idx}`}
+                                  className="px-4 py-3 flex items-center justify-between text-xs"
+                                >
+                                  <span className="font-medium text-[#09090B]">
+                                    {o.display_name || o.person_name || `Person #${o.person_id}`}
+                                  </span>
+                                  <span className="font-mono font-semibold tabular-nums text-sm">
+                                    {o.ownership_share}%
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {showAddForm && (
+                            <form
+                              onSubmit={(e) => handleAddOwnership(e, asset.asset_id)}
+                              className="bg-white border border-[#09090B] p-4 space-y-3"
+                            >
+                              <div className="font-mono text-[11px] uppercase font-semibold text-[#09090B]">
+                                Add Joint Co-Holder
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
+                                    Co-Holder Person
+                                  </label>
+                                  <select
+                                    required
+                                    value={ownerPersonId}
+                                    onChange={(e) => setOwnerPersonId(e.target.value)}
+                                    className="input-ledger text-xs py-1.5"
+                                  >
+                                    <option value="">Select co-holder...</option>
+                                    {data.people.map((p) => (
+                                      <option key={p.person_id} value={p.person_id}>
+                                        {p.display_name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
+                                    Ownership Share (%)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0.01}
+                                    max={100}
+                                    step="0.01"
+                                    required
+                                    value={ownershipShare}
+                                    onChange={(e) => setOwnershipShare(e.target.value)}
+                                    className="input-ledger font-mono text-xs py-1.5"
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAddForm(false)}
+                                  className="btn-secondary text-xs py-1.5"
+                                >
+                                  Cancel
+                                </button>
+                                <button type="submit" className="btn-primary text-xs py-1.5">
+                                  Save Co-Holder
+                                </button>
+                              </div>
+                            </form>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

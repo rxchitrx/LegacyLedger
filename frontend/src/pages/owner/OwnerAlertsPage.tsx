@@ -3,7 +3,16 @@ import { ShieldAlert } from "lucide-react";
 import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
-import type { OwnerReleaseAlert } from "../../types";
+import { StepBar } from "../../components/StepBar";
+import { humanLabel } from "../../utils/labels";
+import type { OwnerReleaseAlert, ReleaseSummaryResponse } from "../../types";
+
+const RELEASE_STEPS = [
+  { label: "Certificate Filed", hint: "Claimant uploads proof" },
+  { label: "Automated Check", hint: "Readability & owner name" },
+  { label: "2-Min Veto Window", hint: "Owner can cancel" },
+  { label: "Released / Vetoed", hint: "Final estate outcome" },
+];
 
 function formatRemaining(deadlineIso: string | null, nowMs: number): string | null {
   if (!deadlineIso) return null;
@@ -14,27 +23,39 @@ function formatRemaining(deadlineIso: string | null, nowMs: number): string | nu
   return `${mins}:${secs}`;
 }
 
+function getReleaseStep(alert: OwnerReleaseAlert | undefined): { step: number; failed: boolean } {
+  if (!alert) return { step: -1, failed: false };
+  if (alert.certificate_check_outcome === "FAILED") return { step: 1, failed: true };
+  if (alert.status === "PENDING") return { step: 2, failed: false };
+  return { step: 3, failed: alert.status === "CANCELLED_BY_VETO" };
+}
+
 export function OwnerAlertsPage() {
   const [alerts, setAlerts] = useState<OwnerReleaseAlert[]>([]);
+  const [summary, setSummary] = useState<ReleaseSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(Date.now());
 
-  const loadAlerts = async () => {
+  const loadAll = async () => {
     try {
-      const res = await api.getOwnerReleaseAlerts();
-      setAlerts(res);
+      const [alertList, summaryRes] = await Promise.all([
+        api.getOwnerReleaseAlerts(),
+        api.getReleaseSummary(),
+      ]);
+      setAlerts(alertList);
+      setSummary(summaryRes);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load release alerts");
+      setError(err instanceof Error ? err.message : "Failed to load release information");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadAlerts();
+    loadAll();
     const tick = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(tick);
   }, []);
@@ -45,10 +66,8 @@ export function OwnerAlertsPage() {
     setNotice(null);
     try {
       const res = await api.vetoReleaseRequest(requestId);
-      setNotice(
-        `Veto recorded for request #${res.request_id}. Estate status updated to ${res.estate_status}.`
-      );
-      await loadAlerts();
+      setNotice(`Veto confirmed for Request #${res.request_id}. Estate is now marked Disputed and stays locked.`);
+      await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to exercise veto");
     } finally {
@@ -56,14 +75,22 @@ export function OwnerAlertsPage() {
     }
   };
 
+  const latest = alerts[0];
+  const { step, failed } = getReleaseStep(latest);
+
   return (
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          LIVE-OWNER SAFEGUARD & MULTI-CHANNEL DISPATCH
+          LIVE-OWNER SAFEGUARD &amp; RELEASE STATUS
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Release Alerts & Veto</h1>
+        <h1 className="text-2xl font-semibold tracking-tight mt-1">Estate Release &amp; Veto</h1>
+        <p className="mt-1 text-xs text-[#71717A]">
+          If a claimant submits a death certificate for your estate, you have a 2-minute veto window to cancel it before your assets unlock.
+        </p>
       </div>
+
+      {latest && <StepBar steps={RELEASE_STEPS} currentStep={step} failed={failed} />}
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
@@ -74,99 +101,143 @@ export function OwnerAlertsPage() {
       )}
 
       {loading ? (
-        <div className="font-mono text-xs text-[#71717A]">LOADING RELEASE ALERTS...</div>
-      ) : alerts.length === 0 ? (
-        <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
-          No release requests have been filed against your estate.
-        </div>
+        <div className="font-mono text-xs text-[#71717A]">LOADING RELEASE STATUS...</div>
       ) : (
-        <div className="space-y-5">
-          {alerts.map((alert) => {
-            const remaining = formatRemaining(alert.veto_deadline_at, nowMs);
-            const canVeto =
-              alert.status === "PENDING" && remaining !== null && remaining !== "EXPIRED";
-
-            return (
-              <div
-                key={alert.request_id}
-                className={`card-ledger ${canVeto ? "border-2 border-[#09090B]" : ""}`}
-              >
-                <div className="px-5 py-4 bg-[#F8F8F9] border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono text-sm font-semibold">
-                      REQUEST #{alert.request_id}
-                    </span>
-                    <StatusBadge status={alert.status} />
-                    <StatusBadge status={alert.certificate_check_outcome} />
-                  </div>
-
-                  {canVeto && (
-                    <button
-                      type="button"
-                      disabled={busyId === alert.request_id}
-                      onClick={() => handleVeto(alert.request_id)}
-                      className="btn-primary"
-                    >
-                      <ShieldAlert className="h-3.5 w-3.5" />
-                      {busyId === alert.request_id
-                        ? "EXERCISING VETO..."
-                        : `EXERCISE VETO (${remaining})`}
-                    </button>
-                  )}
-                </div>
-
-                <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6 text-sm">
-                  <div className="space-y-2">
-                    <div className="flex justify-between border-b border-[#E4E4E7] pb-1.5">
-                      <span className="text-[#71717A]">Filed By</span>
-                      <span className="font-medium">{alert.claimant_name}</span>
-                    </div>
-                    <div className="flex justify-between border-b border-[#E4E4E7] pb-1.5">
-                      <span className="text-[#71717A]">Estate ID</span>
-                      <span className="font-mono">#{alert.estate_id}</span>
-                    </div>
-                    <div className="flex justify-between border-b border-[#E4E4E7] pb-1.5">
-                      <span className="text-[#71717A]">Veto Started</span>
-                      <span className="font-mono text-xs tabular-nums">
-                        {alert.veto_started_at
-                          ? new Date(alert.veto_started_at).toLocaleString()
-                          : "—"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#71717A]">Veto Deadline</span>
-                      <span className="font-mono text-xs tabular-nums">
-                        {alert.veto_deadline_at
-                          ? new Date(alert.veto_deadline_at).toLocaleString()
-                          : "—"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="font-mono text-[11px] uppercase tracking-wider text-[#52525B] mb-2">
-                      Notification Dispatch Log
-                    </div>
-                    {alert.notifications.length === 0 ? (
-                      <p className="text-xs text-[#71717A]">No notifications dispatched.</p>
-                    ) : (
-                      <div className="border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
-                        {alert.notifications.map((n) => (
-                          <div
-                            key={n.notification_id}
-                            className="px-3 py-2 flex items-center justify-between text-xs"
-                          >
-                            <span className="font-mono font-medium">{n.channel}</span>
-                            <StatusBadge status={n.status} />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
+        <div className="space-y-8">
+          {/* Active & Historical Release Requests */}
+          <div>
+            <h2 className="font-mono text-xs uppercase tracking-wider font-semibold mb-3">
+              Release Requests Against Your Estate ({alerts.length})
+            </h2>
+            {alerts.length === 0 ? (
+              <div className="card-ledger p-6 text-sm text-[#71717A]">
+                Your estate is active and private. No release requests have been filed.
               </div>
-            );
-          })}
+            ) : (
+              <div className="space-y-4">
+                {alerts.map((alert) => {
+                  const remaining = formatRemaining(alert.veto_deadline_at, nowMs);
+                  const canVeto =
+                    alert.status === "PENDING" && remaining !== null && remaining !== "EXPIRED";
+
+                  return (
+                    <div
+                      key={alert.request_id}
+                      className={`card-ledger ${canVeto ? "border-2 border-[#09090B]" : ""}`}
+                    >
+                      <div className="px-5 py-4 bg-[#F8F8F9] border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                          <span className="font-semibold text-sm">
+                            Filed by {alert.claimant_name}
+                          </span>
+                          <StatusBadge status={humanLabel(alert.status)} />
+                          <StatusBadge status={`Check: ${alert.certificate_check_outcome}`} />
+                        </div>
+
+                        {canVeto && (
+                          <button
+                            type="button"
+                            disabled={busyId === alert.request_id}
+                            onClick={() => handleVeto(alert.request_id)}
+                            className="btn-primary"
+                          >
+                            <ShieldAlert className="h-3.5 w-3.5" />
+                            {busyId === alert.request_id
+                              ? "CANCELLING..."
+                              : `I AM ALIVE — VETO (${remaining})`}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+                        <div className="space-y-2">
+                          <div className="flex justify-between border-b border-[#E4E4E7] pb-1.5">
+                            <span className="text-[#71717A]">Request Reference</span>
+                            <span className="font-mono">#{alert.request_id} (Estate #{alert.estate_id})</span>
+                          </div>
+                          <div className="flex justify-between border-b border-[#E4E4E7] pb-1.5">
+                            <span className="text-[#71717A]">Veto Window Started</span>
+                            <span className="font-mono tabular-nums">
+                              {alert.veto_started_at ? new Date(alert.veto_started_at).toLocaleString() : "—"}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-[#71717A]">Veto Deadline</span>
+                            <span className="font-mono tabular-nums">
+                              {alert.veto_deadline_at ? new Date(alert.veto_deadline_at).toLocaleString() : "—"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="font-mono text-[10px] uppercase tracking-wider text-[#52525B] mb-2">
+                            Owner Alert Dispatch Log
+                          </div>
+                          {alert.notifications.length === 0 ? (
+                            <p className="text-[#71717A]">No alerts sent.</p>
+                          ) : (
+                            <div className="border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
+                              {alert.notifications.map((n) => (
+                                <div key={n.notification_id} className="px-3 py-2 flex items-center justify-between">
+                                  <span className="font-mono font-medium">{n.channel}</span>
+                                  <StatusBadge status={n.status} />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Merged Estate Release Summary Table */}
+          {summary && summary.items.length > 0 && (
+            <div>
+              <h2 className="font-mono text-xs uppercase tracking-wider font-semibold mb-3">
+                Asset Release Breakdown ({summary.items.length})
+              </h2>
+              <div className="card-ledger overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-[10px] uppercase tracking-wider text-[#52525B]">
+                      <th className="py-3 px-4">Asset</th>
+                      <th className="py-3 px-4">Institution</th>
+                      <th className="py-3 px-4">Account Mask</th>
+                      <th className="py-3 px-4">Release Outcome</th>
+                      <th className="py-3 px-4">Claim Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E4E4E7] text-xs">
+                    {summary.items.map((item) => (
+                      <tr key={item.asset_id} className="hover:bg-[#F8F8F9]">
+                        <td className="py-3 px-4 font-medium">{humanLabel(item.asset_type)}</td>
+                        <td className="py-3 px-4 text-[#52525B]">{item.institution_name}</td>
+                        <td className="py-3 px-4 font-mono tabular-nums">{item.account_mask}</td>
+                        <td className="py-3 px-4">
+                          {item.release_outcome ? (
+                            <StatusBadge status={item.release_outcome} />
+                          ) : (
+                            <span className="text-[#71717A]">Not released yet</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          {item.workflow_status ? (
+                            <StatusBadge status={humanLabel(item.workflow_status)} />
+                          ) : (
+                            <span className="text-[#71717A]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

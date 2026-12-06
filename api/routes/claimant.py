@@ -315,15 +315,53 @@ def submit_privacy_request(payload: PrivacyRequestIn, user: dict = Depends(get_c
             FROM audit_event
             WHERE actor_ref = %s
             ORDER BY event_id DESC
-            LIMIT 20;
+            LIMIT 50;
             """,
             (actor_ref,),
         )
         recent_log = _rows_to_dicts(cur)
+
+        export_bundle = None
+        if payload.request_type == "DATA_EXPORT":
+            if user["role"] == "OWNER":
+                cur.execute(
+                    """
+                    SELECT a.asset_id, a.asset_type, a.account_mask, i.name AS institution_name
+                    FROM asset a
+                    JOIN estate_profile e ON e.estate_id = a.estate_id
+                    JOIN institution i ON i.institution_id = a.institution_id
+                    WHERE e.owner_person_id = %s
+                    ORDER BY a.asset_id;
+                    """,
+                    (user["person_id"],),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT asset_id, asset_type, account_mask, institution_name, workflow_id, workflow_status
+                    FROM v_authorized_claimant_assets
+                    WHERE claimant_person_id = %s
+                    ORDER BY asset_id;
+                    """,
+                    (user["person_id"],),
+                )
+            scoped_assets = _rows_to_dicts(cur)
+            export_bundle = {
+                "profile": {
+                    "account_id": user["account_id"],
+                    "person_id": user["person_id"],
+                    "username": user["username"],
+                    "display_name": user["display_name"],
+                    "role": user["role"],
+                },
+                "assets": scoped_assets,
+                "audit_events": recent_log,
+            }
 
     return {
         "status": "recorded",
         "request_type": payload.request_type,
         "actor_ref": actor_ref,
         "recent_audit_log": recent_log,
+        "export_bundle": export_bundle,
     }

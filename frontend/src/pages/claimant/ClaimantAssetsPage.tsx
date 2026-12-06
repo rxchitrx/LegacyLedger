@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
+import { humanLabel } from "../../utils/labels";
 import type { ClaimantAssetRow } from "../../types";
 
 export function ClaimantAssetsPage() {
@@ -15,7 +16,7 @@ export function ClaimantAssetsPage() {
     api
       .getMyClaimantAssets()
       .then(setRows)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load assigned claims"))
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load your claims"))
       .finally(() => setLoading(false));
   }, []);
 
@@ -26,77 +27,85 @@ export function ClaimantAssetsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          AUTHORIZED CLAIMANT SCOPE
+          CLAIMANT PORTAL · AUTHORIZED ASSETS ONLY
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Assigned Claims</h1>
+        <h1 className="text-2xl font-semibold tracking-tight mt-1">My Claims</h1>
+        <p className="mt-1 text-xs text-[#71717A]">
+          You can only view assets released to you after an estate&apos;s veto window ends. Open any claim below to view its RBI/SEBI checklist and documents.
+        </p>
       </div>
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div className="card-ledger p-4">
           <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-            Total Released Assets
+            Unlocked Assets
           </div>
           <div className="mt-1 text-2xl font-semibold font-mono tabular-nums">{rows.length}</div>
+          <div className="text-[11px] text-[#71717A] mt-0.5">Scoped via authorized DB view</div>
         </div>
         <div className="card-ledger p-4">
           <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-            Active Workflows
+            In Progress
           </div>
           <div className="mt-1 text-2xl font-semibold font-mono tabular-nums">{activeCount}</div>
+          <div className="text-[11px] text-[#71717A] mt-0.5">Pending checklist or bank submission</div>
         </div>
         <div className="card-ledger p-4">
           <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
             Settled
           </div>
           <div className="mt-1 text-2xl font-semibold font-mono tabular-nums">{settledCount}</div>
+          <div className="text-[11px] text-[#71717A] mt-0.5">Completed institution transfers</div>
         </div>
       </div>
 
       {loading ? (
-        <div className="font-mono text-xs text-[#71717A]">LOADING ASSIGNED ASSETS...</div>
+        <div className="font-mono text-xs text-[#71717A]">LOADING YOUR CLAIMS...</div>
       ) : rows.length === 0 ? (
         <div className="card-ledger p-8 text-center space-y-3">
           <p className="text-sm text-[#71717A]">
             No assets have been released to your account yet.
           </p>
           <Link to="/claimant/release-requests" className="btn-secondary inline-flex">
-            Go to Release Requests
+            File a Death Certificate Release Request
           </Link>
         </div>
       ) : (
         <div className="card-ledger overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-[11px] uppercase tracking-wider text-[#52525B]">
-                <th className="py-3 px-4">Asset</th>
-                <th className="py-3 px-4">Institution</th>
+              <tr className="bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-[10px] uppercase tracking-wider text-[#52525B]">
+                <th className="py-3 px-4">Institution &amp; Asset</th>
                 <th className="py-3 px-4">Account Mask</th>
-                <th className="py-3 px-4">Access Mode</th>
-                <th className="py-3 px-4">Workflow Status</th>
-                <th className="py-3 px-4 text-right">Action</th>
+                <th className="py-3 px-4">Access</th>
+                <th className="py-3 px-4">Claim Stage</th>
+                <th className="py-3 px-4 text-right">Next Step</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E4E4E7] text-sm">
               {rows.map((row) => (
                 <tr key={row.workflow_id} className="hover:bg-[#F8F8F9]">
-                  <td className="py-3 px-4 font-medium">
-                    <span className="font-mono text-xs text-[#71717A] mr-2">#{row.asset_id}</span>
-                    {row.asset_type}
+                  <td className="py-3.5 px-4">
+                    <div className="font-medium text-[#09090B]">{row.institution_name}</div>
+                    <div className="text-xs text-[#71717A]">{humanLabel(row.asset_type)}</div>
                   </td>
-                  <td className="py-3 px-4 text-[#52525B]">{row.institution_name}</td>
-                  <td className="py-3 px-4 font-mono text-xs tabular-nums">{row.account_mask}</td>
-                  <td className="py-3 px-4 font-mono text-xs text-[#52525B]">{row.access_mode}</td>
-                  <td className="py-3 px-4">
-                    <StatusBadge status={row.workflow_status} />
+                  <td className="py-3.5 px-4 font-mono text-xs tabular-nums text-[#52525B]">
+                    {row.account_mask}
                   </td>
-                  <td className="py-3 px-4 text-right">
+                  <td className="py-3.5 px-4 text-xs text-[#52525B]">
+                    {humanLabel(row.access_mode)}
+                  </td>
+                  <td className="py-3.5 px-4">
+                    <StatusBadge status={humanLabel(row.workflow_status)} />
+                  </td>
+                  <td className="py-3.5 px-4 text-right">
                     <Link
                       to={`/claimant/workflows/${row.workflow_id}`}
-                      className="btn-secondary py-1.5 px-3"
+                      className="btn-secondary py-1.5 px-3 text-xs"
                     >
-                      Open #{row.workflow_id}
+                      Continue Claim
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   </td>

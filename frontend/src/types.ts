@@ -118,6 +118,12 @@ export interface OwnerReleaseAlert {
   notifications: ReleaseNotification[];
 }
 
+export interface ClaimantEstateOption {
+  estate_id: number;
+  owner_name: string;
+  status: string;
+}
+
 export interface ClaimantReleaseRequest {
   request_id: number;
   estate_id: number;

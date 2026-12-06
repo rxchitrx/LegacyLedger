@@ -4,7 +4,23 @@ import { ArrowLeft, CheckSquare, Download, Lock, Square } from "lucide-react";
 import { api, downloadDocument } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
+import { StepBar } from "../../components/StepBar";
+import { humanLabel } from "../../utils/labels";
 import type { ChecklistItem, WorkflowDetail } from "../../types";
+
+const WORKFLOW_STEPS = [
+  { label: "Asset Unlocked", hint: "Released to claimant" },
+  { label: "Complete Checklist", hint: "Gather required docs" },
+  { label: "Submitted to Bank", hint: "Filed with institution" },
+  { label: "Settled", hint: "Funds transferred" },
+];
+
+function getWorkflowStep(status: string): number {
+  if (status === "SETTLED") return 3;
+  if (status === "SUBMITTED_TO_INSTITUTION") return 2;
+  if (status === "IN_PROGRESS") return 1;
+  return 1;
+}
 
 const WORKFLOW_STATUSES = [
   "IN_PROGRESS",
@@ -131,16 +147,22 @@ export function ClaimantWorkflowPage() {
         </div>
       ) : (
         <>
+          <StepBar
+            steps={WORKFLOW_STEPS}
+            currentStep={getWorkflowStep(detail.status)}
+            failed={detail.status === "DISPUTED" || detail.status === "WITHDRAWN"}
+          />
+
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E4E4E7] pb-4 mb-6">
             <div>
               <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-                WORKFLOW #{detail.workflow_id} · RULE {detail.rule_version}
+                CLAIM WORKFLOW #{detail.workflow_id} · RULE {detail.rule_version}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-3">
                 <h1 className="text-2xl font-semibold tracking-tight">
-                  {detail.asset_type} — {detail.institution_name}
+                  {detail.institution_name} — {humanLabel(detail.asset_type)}
                 </h1>
-                <StatusBadge status={detail.status} />
+                <StatusBadge status={humanLabel(detail.status)} />
               </div>
               <div className="mt-1 font-mono text-xs text-[#71717A] tabular-nums">
                 ASSET #{detail.asset_id} · {detail.account_mask}

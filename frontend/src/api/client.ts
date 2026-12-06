@@ -2,6 +2,7 @@ import type {
   AuditLogResponse,
   AuthUser,
   ClaimantAssetRow,
+  ClaimantEstateOption,
   ClaimantReleaseRequest,
   ExtractionCandidate,
   OwnerDocument,
@@ -14,7 +15,7 @@ import type {
 } from "../types";
 
 export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
+  import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") || "/api";
 
 export class ApiError extends Error {
   status: number;
@@ -170,6 +171,7 @@ export const api = {
       `/owner/release-requests/${requestId}/veto`,
       { method: "POST" }
     ),
+  getClaimantEstates: () => request<ClaimantEstateOption[]>("/claimant/estates"),
   getClaimantReleaseRequests: () => request<ClaimantReleaseRequest[]>("/claimant/release-requests"),
   submitReleaseRequest: (formData: FormData) =>
     request<{
@@ -204,13 +206,16 @@ export const api = {
   getReleaseSummary: () => request<ReleaseSummaryResponse>("/release-summary"),
   getPrivacyAudit: () => request<AuditLogResponse>("/privacy/audit"),
   submitPrivacyRequest: (payload: { request_type: "DATA_ERASURE" | "DATA_EXPORT"; reason: string }) =>
-    request<{ status: string; request_type: string; actor_ref: string; recent_audit_log: unknown[] }>(
-      "/privacy/requests",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      }
-    ),
+    request<{
+      status: string;
+      request_type: string;
+      actor_ref: string;
+      recent_audit_log: unknown[];
+      export_bundle?: Record<string, unknown> | null;
+    }>("/privacy/requests", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Guidance Q&A
   getQASources: () => request<QASource[]>("/qa/sources"),

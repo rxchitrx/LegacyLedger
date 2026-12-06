@@ -11,6 +11,31 @@ from legacyledger.storage.vault import delete_object, encrypt_and_store
 router = APIRouter(tags=["Release & Owner Veto"])
 
 
+@router.get("/claimant/estates")
+def list_estates_for_claimant(user: dict = Depends(get_current_user)):
+    """Lists estates where this claimant is designated (for the Release Request estate picker)."""
+    if user["role"] != "CLAIMANT":
+        raise HTTPException(status_code=403, detail="Only claimants can list target estates")
+
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT DISTINCT e.estate_id, p.display_name AS owner_name, e.status
+            FROM estate_profile e
+            JOIN person p ON p.person_id = e.owner_person_id
+            JOIN asset a ON a.estate_id = e.estate_id
+            JOIN designation d ON d.asset_id = a.asset_id
+            WHERE d.claimant_person_id = %s
+            ORDER BY e.estate_id;
+            """,
+            (user["person_id"],),
+        )
+        return [
+            {"estate_id": r[0], "owner_name": r[1], "status": r[2]}
+            for r in cur.fetchall()
+        ]
+
+
 @router.get("/claimant/release-requests")
 def list_claimant_release_requests(user: dict = Depends(get_current_user)):
     """Allows claimants to track certificate check outcomes and active veto countdowns."""
