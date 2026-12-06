@@ -1,0 +1,329 @@
+import React, { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { ArrowLeft, CheckSquare, Download, Lock, Square } from "lucide-react";
+import { api, downloadDocument } from "../../api/client";
+import { ErrorBanner } from "../../components/ErrorBanner";
+import { StatusBadge } from "../../components/StatusBadge";
+import type { ChecklistItem, WorkflowDetail } from "../../types";
+
+const WORKFLOW_STATUSES = [
+  "IN_PROGRESS",
+  "SUBMITTED_TO_INSTITUTION",
+  "SETTLED",
+  "DISPUTED",
+  "WITHDRAWN",
+];
+
+export function ClaimantWorkflowPage() {
+  const { workflowId } = useParams<{ workflowId: string }>();
+  const numericId = Number(workflowId);
+
+  const [detail, setDetail] = useState<WorkflowDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [selectedStatus, setSelectedStatus] = useState<string>("IN_PROGRESS");
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  const [proposedNote, setProposedNote] = useState<string>("");
+  const [submittingNote, setSubmittingNote] = useState(false);
+
+  const loadWorkflow = async () => {
+    if (!numericId) return;
+    try {
+      const res = await api.getWorkflowDetail(numericId);
+      setDetail(res);
+      if (WORKFLOW_STATUSES.includes(res.status)) {
+        setSelectedStatus(res.status);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load workflow");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadWorkflow();
+  }, [numericId]);
+
+  const handleToggleItem = async (item: ChecklistItem) => {
+    if (item.status === "WAIVED") return;
+    setError(null);
+    setNotice(null);
+    const nextStatus = item.status === "COMPLETED" ? "PENDING" : "COMPLETED";
+    try {
+      await api.updateChecklistItem(numericId, item.item_id, nextStatus);
+      await loadWorkflow();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update checklist item");
+    }
+  };
+
+  const handleStatusUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUpdatingStatus(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.updateWorkflowStatus(numericId, selectedStatus);
+      setNotice(`Workflow #${numericId} status updated to ${selectedStatus}.`);
+      await loadWorkflow();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update workflow status");
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  const handleAppendCorrection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmittingNote(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.appendCorrection(numericId, proposedNote.trim());
+      setProposedNote("");
+      setNotice("Appended unverified correction note to workflow record.");
+      await loadWorkflow();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to append correction");
+    } finally {
+      setSubmittingNote(false);
+    }
+  };
+
+  const handleDownload = async (documentId: number, filename: string) => {
+    setError(null);
+    try {
+      await downloadDocument(documentId, filename);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Document download failed");
+    }
+  };
+
+  if (loading) {
+    return <div className="font-mono text-xs text-[#71717A]">LOADING WORKFLOW #{workflowId}...</div>;
+  }
+
+  return (
+    <div>
+      <Link
+        to="/claimant/assets"
+        className="inline-flex items-center gap-1.5 font-mono text-xs text-[#71717A] hover:text-[#09090B] mb-4"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" />
+        BACK TO ASSIGNED CLAIMS
+      </Link>
+
+      <ErrorBanner message={error} onDismiss={() => setError(null)} />
+
+      {notice && (
+        <div className="mb-6 border border-[#09090B] bg-[#F8F8F9] px-4 py-3 font-mono text-xs">
+          {notice}
+        </div>
+      )}
+
+      {!detail ? (
+        <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
+          Workflow unavailable or access denied.
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E4E4E7] pb-4 mb-6">
+            <div>
+              <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
+                WORKFLOW #{detail.workflow_id} · RULE {detail.rule_version}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-3">
+                <h1 className="text-2xl font-semibold tracking-tight">
+                  {detail.asset_type} — {detail.institution_name}
+                </h1>
+                <StatusBadge status={detail.status} />
+              </div>
+              <div className="mt-1 font-mono text-xs text-[#71717A] tabular-nums">
+                ASSET #{detail.asset_id} · {detail.account_mask}
+              </div>
+            </div>
+
+            <form onSubmit={handleStatusUpdate} className="flex items-center gap-2">
+              <select
+                value={selectedStatus}
+                onChange={(e) => setSelectedStatus(e.target.value)}
+                className="input-ledger font-mono text-xs py-2 w-auto"
+              >
+                {WORKFLOW_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+              <button type="submit" disabled={updatingStatus} className="btn-primary">
+                {updatingStatus ? "SAVING..." : "UPDATE STATUS"}
+              </button>
+            </form>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Deterministic Checklist */}
+            <div className="card-ledger lg:col-span-2 overflow-hidden">
+              <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] flex items-center justify-between">
+                <span className="font-mono text-xs uppercase tracking-wider font-semibold">
+                  Deterministic Claim Checklist ({detail.rule_version})
+                </span>
+                <span className="font-mono text-[11px] text-[#71717A]">
+                  {detail.checklist.filter((c) => c.status === "COMPLETED" || c.status === "WAIVED").length}/
+                  {detail.checklist.length} RESOLVED
+                </span>
+              </div>
+
+              {detail.checklist.length === 0 ? (
+                <div className="p-6 text-sm text-[#71717A]">No checklist items found.</div>
+              ) : (
+                <ul className="divide-y divide-[#E4E4E7]">
+                  {detail.checklist.map((item) => {
+                    const isWaived = item.status === "WAIVED";
+                    const isDone = item.status === "COMPLETED";
+                    return (
+                      <li
+                        key={item.item_id}
+                        className="p-4 flex items-start justify-between gap-4 hover:bg-[#F8F8F9]/60"
+                      >
+                        <div className="flex items-start gap-3">
+                          <button
+                            type="button"
+                            disabled={isWaived}
+                            onClick={() => handleToggleItem(item)}
+                            className="mt-0.5 text-[#09090B] disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={
+                              isWaived
+                                ? "Waived by ProcessRule (system-only)"
+                                : "Toggle completion"
+                            }
+                          >
+                            {isWaived ? (
+                              <Lock className="h-4 w-4 text-[#71717A]" />
+                            ) : isDone ? (
+                              <CheckSquare className="h-4 w-4" />
+                            ) : (
+                              <Square className="h-4 w-4 text-[#71717A]" />
+                            )}
+                          </button>
+
+                          <div>
+                            <div
+                              className={`text-sm font-medium ${
+                                isDone || isWaived ? "line-through text-[#71717A]" : "text-[#09090B]"
+                              }`}
+                            >
+                              {item.title}
+                            </div>
+                            {item.description && (
+                              <p className="mt-0.5 text-xs text-[#52525B] leading-relaxed">
+                                {item.description}
+                              </p>
+                            )}
+                            <div className="mt-1.5 flex items-center gap-2 font-mono text-[10px] text-[#71717A]">
+                              <span>{item.required ? "REQUIRED" : "OPTIONAL"}</span>
+                              {item.waiver && <span>· WAIVER ELIGIBLE</span>}
+                            </div>
+                          </div>
+                        </div>
+
+                        <StatusBadge status={item.status} />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            {/* Right column: Documents + Corrections */}
+            <div className="space-y-6">
+              <div className="card-ledger overflow-hidden">
+                <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-xs uppercase tracking-wider font-semibold">
+                  Released Documents ({detail.documents.length})
+                </div>
+                {detail.documents.length === 0 ? (
+                  <div className="p-4 text-xs text-[#71717A]">
+                    No documents linked to this asset.
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-[#E4E4E7]">
+                    {detail.documents.map((doc) => (
+                      <li
+                        key={doc.document_id}
+                        className="px-4 py-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">{doc.filename}</div>
+                          <div className="font-mono text-[10px] text-[#71717A]">
+                            {doc.document_type}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDownload(doc.document_id, doc.filename)}
+                          className="btn-secondary py-1 px-2.5 shrink-0"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="card-ledger p-4 space-y-4">
+                <div>
+                  <div className="font-mono text-xs uppercase tracking-wider font-semibold">
+                    Corrections (Append-Only)
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#71717A]">
+                    Submitted notes are marked unverified and never overwrite the owner's frozen ledger.
+                  </p>
+                </div>
+
+                {detail.corrections.length > 0 && (
+                  <ul className="divide-y divide-[#E4E4E7] border-t border-b border-[#E4E4E7]">
+                    {detail.corrections.map((c) => (
+                      <li key={c.correction_id} className="py-2.5 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-[10px] text-[#71717A]">
+                            NOTE #{c.correction_id}
+                          </span>
+                          {c.unverified && <StatusBadge status="UNVERIFIED" />}
+                        </div>
+                        <p className="text-xs text-[#09090B] leading-relaxed">{c.proposed_note}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <form onSubmit={handleAppendCorrection} className="space-y-2.5">
+                  <textarea
+                    required
+                    minLength={3}
+                    rows={3}
+                    value={proposedNote}
+                    onChange={(e) => setProposedNote(e.target.value)}
+                    placeholder="Report discrepancy (e.g., branch code changed)..."
+                    className="input-ledger text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={submittingNote}
+                    className="btn-secondary w-full"
+                  >
+                    {submittingNote ? "APPENDING..." : "APPEND CORRECTION"}
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

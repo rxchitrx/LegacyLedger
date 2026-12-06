@@ -40,6 +40,7 @@ export interface OwnershipShare {
   ownership_id?: number;
   asset_id: number;
   person_id: number;
+  display_name?: string;
   person_name?: string;
   ownership_share: number;
 }
@@ -196,25 +197,24 @@ export interface AuditLogResponse {
 }
 
 export interface QASource {
-  source_name?: string;
-  title?: string;
-  asset_class?: string;
-  chunk_count?: number;
-  [key: string]: unknown;
+  source_id: number;
+  version: string;
+  chunk_count: number;
 }
 
 export interface QACitation {
-  source?: string;
-  title?: string;
-  asset_class?: string;
-  excerpt?: string;
-  content?: string;
-  similarity?: number;
-  score?: number;
-  [key: string]: unknown;
+  chunk_id: number;
+  source_id: number;
+  source_version: string;
+  asset_class: string;
+  section_ref: string;
+  content: string;
+  similarity: number;
 }
 
 export interface QAResponse {
+  question?: string;
   answer_summary: string;
+  note?: string;
   citations: QACitation[];
 }
