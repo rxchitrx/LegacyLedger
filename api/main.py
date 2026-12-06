@@ -2,7 +2,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from api.routes import claimant, documents, owner, release
+from api.routes import claimant, documents, owner, qa, release
 from legacyledger.auth import (
     create_session,
     delete_session,
@@ -77,3 +77,4 @@ app.include_router(owner.router)
 app.include_router(documents.router)
 app.include_router(release.router)
 app.include_router(claimant.router)
+app.include_router(qa.router)
