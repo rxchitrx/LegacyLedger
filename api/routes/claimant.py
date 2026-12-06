@@ -1,19 +1,37 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-import psycopg
 
 from legacyledger.auth import get_current_user
 from legacyledger.db import get_mongo_db, get_pg_conn, make_actor_ref, write_audit
 
 router = APIRouter(tags=["Claimant Workflows & Privacy"])
 
-ALLOWED_CLAIMANT_WORKFLOW_STATUSES = {
-    "IN_PROGRESS",
-    "SUBMITTED_TO_INSTITUTION",
-    "SETTLED",
-    "DISPUTED",
-    "WITHDRAWN",
+WORKFLOW_TRANSITIONS = {
+    "PENDING": ("IN_PROGRESS", "DISPUTED", "WITHDRAWN"),
+    "IN_PROGRESS": ("SUBMITTED_TO_INSTITUTION", "DISPUTED", "WITHDRAWN"),
+    "SUBMITTED_TO_INSTITUTION": ("SETTLED", "DISPUTED", "WITHDRAWN"),
+    "DISPUTED": ("RESUMED", "WITHDRAWN"),
 }
+EDITABLE_CHECKLIST_STATES = {"PENDING", "IN_PROGRESS"}
+
+
+def _lock_workflow(cur, workflow_id: int, user: dict) -> str:
+    cur.execute(
+        """
+        SELECT w.status FROM workflow w JOIN workflow_permission wp USING (workflow_id)
+        JOIN asset_release_notice n USING (notice_id)
+        JOIN release_request r USING (request_id)
+        JOIN estate_profile e ON e.estate_id = r.estate_id
+        WHERE w.workflow_id = %s AND wp.claimant_person_id = %s AND wp.access_mode = 'READ_WRITE'
+          AND r.status = 'APPROVED' AND e.status = 'RELEASE_APPROVED'
+        FOR UPDATE OF w
+        """,
+        (workflow_id, user["person_id"]),
+    )
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=403, detail="This workflow is read-only or unavailable.")
+    return row[0]
 
 
 class ChecklistUpdateIn(BaseModel):
@@ -22,6 +40,7 @@ class ChecklistUpdateIn(BaseModel):
 
 class WorkflowStatusIn(BaseModel):
     status: str
+    note: str | None = Field(None, max_length=500)
 
 
 class CorrectionIn(BaseModel):
@@ -63,8 +82,10 @@ def get_release_summary(user: dict = Depends(get_current_user)):
             cur.execute(
                 """
                 SELECT a.asset_id, a.asset_type, a.account_mask, i.name AS institution_name,
-                       n.outcome AS release_outcome, w.workflow_id, w.status AS workflow_status
+                       n.outcome AS release_outcome, n.deferred_reason, w.workflow_id, w.status AS workflow_status
                 FROM workflow_permission wp
+                JOIN v_authorized_claimant_assets scoped ON scoped.workflow_id = wp.workflow_id
+                    AND scoped.claimant_person_id = wp.claimant_person_id
                 JOIN workflow w ON w.workflow_id = wp.workflow_id
                 JOIN asset_release_notice n ON n.notice_id = w.notice_id
                 JOIN asset a ON a.asset_id = n.asset_id
@@ -74,19 +95,36 @@ def get_release_summary(user: dict = Depends(get_current_user)):
                 """,
                 (user["person_id"],),
             )
-            return {"scope": "CLAIMANT_ASSIGNED_ONLY", "items": _rows_to_dicts(cur)}
+            items = _rows_to_dicts(cur)
+            cur.execute(
+                """
+                SELECT a.asset_id, a.asset_type, a.account_mask, i.name AS institution_name,
+                       n.outcome AS release_outcome, n.deferred_reason,
+                       NULL AS workflow_id, NULL AS workflow_status
+                FROM asset_release_notice n JOIN release_request r USING (request_id)
+                JOIN asset a USING (asset_id) JOIN institution i USING (institution_id)
+                JOIN designation d USING (asset_id) JOIN estate_profile e ON e.estate_id = r.estate_id
+                WHERE e.status IN ('RELEASE_APPROVED', 'ARCHIVED') AND d.claimant_person_id = %s AND n.outcome = 'DEFERRED' AND r.status = 'APPROVED'
+                ORDER BY a.asset_id
+                """,
+                (user["person_id"],),
+            )
+            return {"scope": "CLAIMANT_ASSIGNED_ONLY", "items": items + _rows_to_dicts(cur)}
 
         cur.execute(
             """
             SELECT a.asset_id, a.asset_type, a.account_mask, i.name AS institution_name,
-                   n.outcome AS release_outcome, w.workflow_id, w.status AS workflow_status
+                   n.outcome AS release_outcome, n.deferred_reason, w.workflow_id, w.status AS workflow_status,
+                   p.display_name AS claimant_name
             FROM estate_profile e
             JOIN asset a ON a.estate_id = e.estate_id
             JOIN institution i ON i.institution_id = a.institution_id
             LEFT JOIN asset_release_notice n ON n.asset_id = a.asset_id
             LEFT JOIN workflow w ON w.notice_id = n.notice_id
+            LEFT JOIN workflow_permission wp ON wp.workflow_id = w.workflow_id
+            LEFT JOIN person p ON p.person_id = wp.claimant_person_id
             WHERE e.owner_person_id = %s
-            ORDER BY a.asset_id;
+            ORDER BY a.asset_id, w.workflow_id;
             """,
             (user["person_id"],),
         )
@@ -98,7 +136,8 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
     with get_pg_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT w.workflow_id, w.status, pr.version AS rule_version,
+            SELECT w.workflow_id, w.status, pr.version AS rule_version, pr.claim_route,
+                   wp.access_mode, w.dispute_note, w.resolution_note, w.lapse_reason,
                    a.asset_id, a.asset_type, a.account_mask, i.name AS institution_name
             FROM workflow w
             JOIN workflow_permission wp ON wp.workflow_id = w.workflow_id
@@ -106,7 +145,10 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
             JOIN asset_release_notice n ON n.notice_id = w.notice_id
             JOIN asset a ON a.asset_id = n.asset_id
             JOIN institution i ON i.institution_id = a.institution_id
-            WHERE w.workflow_id = %s AND wp.claimant_person_id = %s;
+            JOIN release_request r ON r.request_id = n.request_id
+            JOIN estate_profile e ON e.estate_id = r.estate_id
+            WHERE w.workflow_id = %s AND wp.claimant_person_id = %s
+              AND r.status = 'APPROVED' AND e.status IN ('RELEASE_APPROVED', 'ARCHIVED');
             """,
             (workflow_id, user["person_id"]),
         )
@@ -118,7 +160,7 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
 
         cur.execute(
             """
-            SELECT c.item_id, c.status, rr.title, rr.description, rr.required, rr.waiver
+            SELECT c.item_id, c.status, rr.title, rr.description, rr.required, rr.waiver, rr.source_url
             FROM checklist_item c
             JOIN rule_requirement rr ON rr.requirement_id = c.requirement_id
             WHERE c.workflow_id = %s
@@ -127,6 +169,16 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
             (workflow_id,),
         )
         workflow["checklist"] = _rows_to_dicts(cur)
+        workflow["next_item"] = next(
+            (item for item in workflow["checklist"] if item["required"] and item["status"] == "PENDING"),
+            None,
+        )
+        can_write = workflow["access_mode"] == "READ_WRITE" and workflow["status"] in WORKFLOW_TRANSITIONS
+        workflow["allowed_transitions"] = [
+            status for status in WORKFLOW_TRANSITIONS.get(workflow["status"], ())
+            if status != "SUBMITTED_TO_INSTITUTION" or workflow["next_item"] is None
+        ] if can_write else []
+        workflow["can_edit_checklist"] = can_write and workflow["status"] in EDITABLE_CHECKLIST_STATES
 
         cur.execute(
             """
@@ -144,10 +196,15 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
             SELECT d.document_id, d.document_type, d.is_optional
             FROM document_asset da
             JOIN document d ON d.document_id = da.document_id
-            WHERE da.asset_id = %s
+            JOIN asset a ON a.asset_id = da.asset_id
+            JOIN estate_profile e ON e.estate_id = a.estate_id
+            JOIN workflow w ON w.workflow_id = %s JOIN asset_release_notice n ON n.notice_id = w.notice_id
+            JOIN release_request r ON r.request_id = n.request_id
+            WHERE da.asset_id = %s AND (d.uploader_person_id = e.owner_person_id
+                  OR d.document_id = r.certificate_document_id)
             ORDER BY d.document_id;
             """,
-            (workflow["asset_id"],),
+            (workflow_id, workflow["asset_id"]),
         )
         doc_rows = cur.fetchall()
 
@@ -182,19 +239,17 @@ def update_checklist_item(
         raise HTTPException(status_code=400, detail="Status must be PENDING or COMPLETED")
 
     with get_pg_conn() as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT 1 FROM workflow_permission WHERE workflow_id = %s AND claimant_person_id = %s;",
-            (workflow_id, user["person_id"]),
-        )
-        if not cur.fetchone():
-            raise HTTPException(status_code=403, detail="No permission on this workflow")
+        status = _lock_workflow(cur, workflow_id, user)
+        if status not in EDITABLE_CHECKLIST_STATES:
+            raise HTTPException(status_code=409, detail="Checklist changes are unavailable in this state.")
 
         cur.execute(
-            "UPDATE checklist_item SET status = %s WHERE item_id = %s AND workflow_id = %s RETURNING item_id;",
+            "UPDATE checklist_item SET status = %s WHERE item_id = %s AND workflow_id = %s AND status <> 'WAIVED' RETURNING item_id;",
             (payload.status, item_id, workflow_id),
         )
         if not cur.fetchone():
             raise HTTPException(status_code=404, detail="Checklist item not found")
+        cur.execute("UPDATE workflow SET updated_at = NOW() WHERE workflow_id = %s", (workflow_id,))
         write_audit(cur, f"CHECKLIST_{payload.status}", make_actor_ref(user["account_id"]), "CHECKLIST_ITEM", str(item_id))
         conn.commit()
     return {"status": "updated", "item_id": item_id, "new_status": payload.status}
@@ -208,24 +263,36 @@ def update_workflow_status(
 ):
     if user["role"] != "CLAIMANT":
         raise HTTPException(status_code=403, detail="Only claimants can update workflow status")
-    if payload.status not in ALLOWED_CLAIMANT_WORKFLOW_STATUSES:
-        raise HTTPException(status_code=400, detail=f"Allowed statuses: {sorted(ALLOWED_CLAIMANT_WORKFLOW_STATUSES)}")
-
-    try:
-        with get_pg_conn() as conn, conn.cursor() as cur:
+    note = payload.note.strip() if payload.note else None
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        previous = _lock_workflow(cur, workflow_id, user)
+        if payload.status not in WORKFLOW_TRANSITIONS.get(previous, ()):
+            raise HTTPException(status_code=409, detail="This status change is unavailable.")
+        if payload.status in ("DISPUTED", "RESUMED") and (not note or len(note) < 3):
+            raise HTTPException(status_code=422, detail="Enter a brief dispute or resolution note.")
+        if payload.status == "SUBMITTED_TO_INSTITUTION":
             cur.execute(
-                "SELECT 1 FROM workflow_permission WHERE workflow_id = %s AND claimant_person_id = %s;",
-                (workflow_id, user["person_id"]),
+                """
+                SELECT 1 FROM checklist_item c JOIN rule_requirement rr USING (requirement_id)
+                WHERE c.workflow_id = %s AND rr.required AND c.status = 'PENDING'
+                """,
+                (workflow_id,),
             )
-            if not cur.fetchone():
-                raise HTTPException(status_code=403, detail="No permission on this workflow")
-
-            cur.execute("UPDATE workflow SET status = %s, updated_at = NOW() WHERE workflow_id = %s;", (payload.status, workflow_id))
-            write_audit(cur, f"WORKFLOW_{payload.status}", make_actor_ref(user["account_id"]), "WORKFLOW", str(workflow_id))
-            conn.commit()
-        return {"status": "updated", "workflow_id": workflow_id, "workflow_status": payload.status}
-    except psycopg.Error as exc:
-        raise HTTPException(status_code=400, detail=str(exc).strip())
+            if cur.fetchone():
+                raise HTTPException(status_code=409, detail="Complete the required checklist first.")
+        status = "IN_PROGRESS" if payload.status == "RESUMED" else payload.status
+        cur.execute(
+            """
+            UPDATE workflow SET status = %s, updated_at = NOW(),
+                dispute_note = COALESCE(%s, dispute_note), resolution_note = COALESCE(%s, resolution_note)
+            WHERE workflow_id = %s
+            """,
+            (status, note if status == "DISPUTED" else None, note if payload.status == "RESUMED" else None, workflow_id),
+        )
+        if status in ("SETTLED", "WITHDRAWN"):
+            cur.execute("UPDATE workflow_permission SET access_mode = 'READ_ONLY' WHERE workflow_id = %s", (workflow_id,))
+        write_audit(cur, f"WORKFLOW_{payload.status}", make_actor_ref(user["account_id"]), "WORKFLOW", str(workflow_id))
+    return {"status": "updated", "workflow_id": workflow_id, "workflow_status": status}
 
 
 @router.post("/workflows/{workflow_id}/corrections")
@@ -239,12 +306,8 @@ def append_correction(
         raise HTTPException(status_code=403, detail="Only claimants can submit corrections")
 
     with get_pg_conn() as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT 1 FROM workflow_permission WHERE workflow_id = %s AND claimant_person_id = %s;",
-            (workflow_id, user["person_id"]),
-        )
-        if not cur.fetchone():
-            raise HTTPException(status_code=403, detail="No permission on this workflow")
+        if _lock_workflow(cur, workflow_id, user) not in WORKFLOW_TRANSITIONS:
+            raise HTTPException(status_code=409, detail="This workflow is closed.")
 
         cur.execute(
             """
@@ -255,6 +318,7 @@ def append_correction(
             (workflow_id, user["person_id"], payload.proposed_note),
         )
         correction_id = cur.fetchone()[0]
+        cur.execute("UPDATE workflow SET updated_at = NOW() WHERE workflow_id = %s", (workflow_id,))
         write_audit(cur, "CORRECTION_APPENDED", make_actor_ref(user["account_id"]), "CORRECTION", str(correction_id))
         conn.commit()
     return {
@@ -293,7 +357,7 @@ def submit_privacy_request(payload: PrivacyRequestIn, user: dict = Depends(get_c
                 SELECT COUNT(*) FROM workflow w
                 JOIN workflow_permission wp ON wp.workflow_id = w.workflow_id
                 WHERE wp.claimant_person_id = %s
-                  AND w.status IN ('PENDING', 'IN_PROGRESS', 'SUBMITTED_TO_INSTITUTION');
+                  AND w.status IN ('PENDING', 'IN_PROGRESS', 'SUBMITTED_TO_INSTITUTION', 'DISPUTED');
                 """,
                 (user["person_id"],),
             )

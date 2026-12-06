@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ShieldAlert } from "lucide-react";
-import { api } from "../../api/client";
+import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { StepBar } from "../../components/StepBar";
@@ -16,7 +16,7 @@ const RELEASE_STEPS = [
 
 function formatRemaining(deadlineIso: string | null, nowMs: number): string | null {
   if (!deadlineIso) return null;
-  const diffSec = Math.floor((new Date(deadlineIso).getTime() - nowMs) / 1000);
+  const diffSec = Math.ceil((new Date(deadlineIso).getTime() - nowMs) / 1000);
   if (diffSec <= 0) return "EXPIRED";
   const mins = String(Math.floor(diffSec / 60)).padStart(2, "0");
   const secs = String(diffSec % 60).padStart(2, "0");
@@ -26,7 +26,7 @@ function formatRemaining(deadlineIso: string | null, nowMs: number): string | nu
 function getReleaseStep(alert: OwnerReleaseAlert | undefined): { step: number; failed: boolean } {
   if (!alert) return { step: -1, failed: false };
   if (alert.certificate_check_outcome === "FAILED") return { step: 1, failed: true };
-  if (alert.status === "PENDING") return { step: 2, failed: false };
+  if (alert.status === "PENDING") return { step: alert.veto_deadline_at ? 2 : 1, failed: false };
   return { step: 3, failed: alert.status === "CANCELLED_BY_VETO" };
 }
 
@@ -37,16 +37,20 @@ export function OwnerAlertsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [reactivating, setReactivating] = useState(false);
+  const [estateStatus, setEstateStatus] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(Date.now());
 
   const loadAll = async () => {
     try {
-      const [alertList, summaryRes] = await Promise.all([
+      const [alertList, summaryRes, estateRes] = await Promise.all([
         api.getOwnerReleaseAlerts(),
         api.getReleaseSummary(),
+        api.getOwnerEstate(),
       ]);
       setAlerts(alertList);
       setSummary(summaryRes);
+      setEstateStatus(estateRes.estate?.status ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load release information");
     } finally {
@@ -57,7 +61,13 @@ export function OwnerAlertsPage() {
   useEffect(() => {
     loadAll();
     const tick = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(tick);
+    window.addEventListener(OWNER_RELEASE_VETOED, loadAll);
+    window.addEventListener("focus", loadAll);
+    return () => {
+      clearInterval(tick);
+      window.removeEventListener(OWNER_RELEASE_VETOED, loadAll);
+      window.removeEventListener("focus", loadAll);
+    };
   }, []);
 
   const handleVeto = async (requestId: number) => {
@@ -65,13 +75,27 @@ export function OwnerAlertsPage() {
     setError(null);
     setNotice(null);
     try {
-      const res = await api.vetoReleaseRequest(requestId);
-      setNotice(`Veto confirmed for Request #${res.request_id}. Estate is now marked Disputed and stays locked.`);
-      await loadAll();
+      await api.vetoReleaseRequest(requestId);
+      setNotice("Release blocked. You can edit your estate again.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to exercise veto");
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleReactivate = async () => {
+    setReactivating(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.reactivateEstate();
+      setNotice("Estate restored to Active. Future release requests can be filed when needed.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reactivate estate");
+    } finally {
+      setReactivating(false);
     }
   };
 
@@ -90,7 +114,21 @@ export function OwnerAlertsPage() {
         </p>
       </div>
 
-      {latest && <StepBar steps={RELEASE_STEPS} currentStep={step} failed={failed} />}
+      {estateStatus === "DISPUTED" ? (
+        <div className="card-ledger p-4 mb-6 flex flex-wrap items-center justify-between gap-4 text-sm">
+          <div>
+            <strong>Release blocked.</strong> The veto window is closed and you can edit your estate. Restore Active status whenever you want future claims to be eligible again.
+          </div>
+          <button
+            type="button"
+            disabled={reactivating}
+            onClick={handleReactivate}
+            className="btn-secondary shrink-0"
+          >
+            {reactivating ? "Restoring…" : "Restore Active Status"}
+          </button>
+        </div>
+      ) : latest && <StepBar steps={RELEASE_STEPS} currentStep={step} failed={failed} />}
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
@@ -117,8 +155,7 @@ export function OwnerAlertsPage() {
               <div className="space-y-4">
                 {alerts.map((alert) => {
                   const remaining = formatRemaining(alert.veto_deadline_at, nowMs);
-                  const canVeto =
-                    alert.status === "PENDING" && remaining !== null && remaining !== "EXPIRED";
+                  const canVeto = alert.can_veto && remaining !== "EXPIRED";
 
                   return (
                     <div
@@ -142,9 +179,7 @@ export function OwnerAlertsPage() {
                             className="btn-primary"
                           >
                             <ShieldAlert className="h-3.5 w-3.5" />
-                            {busyId === alert.request_id
-                              ? "CANCELLING..."
-                              : `I AM ALIVE — VETO (${remaining})`}
+                            {busyId === alert.request_id ? "Blocking…" : "I’m alive. Block release"}
                           </button>
                         )}
                       </div>
@@ -164,7 +199,10 @@ export function OwnerAlertsPage() {
                           <div className="flex justify-between">
                             <span className="text-[#71717A]">Veto Deadline</span>
                             <span className="font-mono tabular-nums">
-                              {alert.veto_deadline_at ? new Date(alert.veto_deadline_at).toLocaleString() : "—"}
+                              {alert.status === "CANCELLED_BY_VETO" ? "Closed by veto"
+                                : alert.veto_deadline_at ? new Date(alert.veto_deadline_at).toLocaleString()
+                                : alert.status === "PENDING" && alert.certificate_check_outcome === "PASSED"
+                                ? "Veto window hasn’t started" : "—"}
                             </span>
                           </div>
                         </div>
@@ -213,13 +251,23 @@ export function OwnerAlertsPage() {
                   </thead>
                   <tbody className="divide-y divide-[#E4E4E7] text-xs">
                     {summary.items.map((item) => (
-                      <tr key={item.asset_id} className="hover:bg-[#F8F8F9]">
-                        <td className="py-3 px-4 font-medium">{humanLabel(item.asset_type)}</td>
+                      <tr key={`${item.asset_id}-${item.workflow_id ?? "none"}`} className="hover:bg-[#F8F8F9]">
+                        <td className="py-3 px-4 font-medium">
+                          <div>{humanLabel(item.asset_type)}</div>
+                          {item.claimant_name && (
+                            <div className="text-[11px] font-normal text-[#71717A]">Claimant: {item.claimant_name}</div>
+                          )}
+                        </td>
                         <td className="py-3 px-4 text-[#52525B]">{item.institution_name}</td>
                         <td className="py-3 px-4 font-mono tabular-nums">{item.account_mask}</td>
                         <td className="py-3 px-4">
                           {item.release_outcome ? (
-                            <StatusBadge status={item.release_outcome} />
+                            <div>
+                              <StatusBadge status={item.release_outcome} />
+                              {item.deferred_reason && (
+                                <p className="mt-1 text-[11px] text-[#71717A]">{item.deferred_reason}</p>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-[#71717A]">Not released yet</span>
                           )}

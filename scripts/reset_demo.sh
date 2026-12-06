@@ -16,7 +16,7 @@ echo "==> 3. Waiting for PostgreSQL and MongoDB..."
 until docker exec legacyledger-postgres pg_isready -U legacy -d legacyledger >/dev/null 2>&1; do sleep 1; done
 until docker exec legacyledger-mongo mongosh --quiet --eval "db.runCommand({ ping: 1 }).ok" >/dev/null 2>&1; do sleep 1; done
 
-echo "==> 4. Applying PostgreSQL migrations (001..008)..."
+echo "==> 4. Applying PostgreSQL migrations..."
 for sql in db/migrations/[0-9][0-9][0-9]_*.sql; do
   echo "    -> $sql"
   docker exec -i legacyledger-postgres psql -v ON_ERROR_STOP=1 -U legacy -d legacyledger < "$sql" >/dev/null

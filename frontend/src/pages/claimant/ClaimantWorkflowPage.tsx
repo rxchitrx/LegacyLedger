@@ -11,8 +11,8 @@ import type { ChecklistItem, WorkflowDetail } from "../../types";
 const WORKFLOW_STEPS = [
   { label: "Asset Unlocked", hint: "Released to claimant" },
   { label: "Complete Checklist", hint: "Gather required docs" },
-  { label: "Submitted to Bank", hint: "Filed with institution" },
-  { label: "Settled", hint: "Funds transferred" },
+  { label: "Submitted to Institution", hint: "Filed with institution" },
+  { label: "Settled", hint: "Institution settled the claim" },
 ];
 
 function getWorkflowStep(status: string): number {
@@ -22,13 +22,14 @@ function getWorkflowStep(status: string): number {
   return 1;
 }
 
-const WORKFLOW_STATUSES = [
-  "IN_PROGRESS",
-  "SUBMITTED_TO_INSTITUTION",
-  "SETTLED",
-  "DISPUTED",
-  "WITHDRAWN",
-];
+const TRANSITION_LABELS: Record<string, string> = {
+  IN_PROGRESS: "Start claim",
+  SUBMITTED_TO_INSTITUTION: "Mark as submitted",
+  SETTLED: "Mark as settled",
+  DISPUTED: "Record a dispute",
+  RESUMED: "Resume claim",
+  WITHDRAWN: "Withdraw tracking",
+};
 
 export function ClaimantWorkflowPage() {
   const { workflowId } = useParams<{ workflowId: string }>();
@@ -39,7 +40,8 @@ export function ClaimantWorkflowPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [selectedStatus, setSelectedStatus] = useState<string>("IN_PROGRESS");
+  const [selectedStatus, setSelectedStatus] = useState<string>("");
+  const [statusNote, setStatusNote] = useState("");
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const [proposedNote, setProposedNote] = useState<string>("");
@@ -50,9 +52,7 @@ export function ClaimantWorkflowPage() {
     try {
       const res = await api.getWorkflowDetail(numericId);
       setDetail(res);
-      if (WORKFLOW_STATUSES.includes(res.status)) {
-        setSelectedStatus(res.status);
-      }
+      setSelectedStatus((current) => res.allowed_transitions.includes(current) ? current : res.allowed_transitions[0] ?? "");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load workflow");
     } finally {
@@ -65,7 +65,7 @@ export function ClaimantWorkflowPage() {
   }, [numericId]);
 
   const handleToggleItem = async (item: ChecklistItem) => {
-    if (item.status === "WAIVED") return;
+    if (item.status === "WAIVED" || !detail?.can_edit_checklist) return;
     setError(null);
     setNotice(null);
     const nextStatus = item.status === "COMPLETED" ? "PENDING" : "COMPLETED";
@@ -83,8 +83,9 @@ export function ClaimantWorkflowPage() {
     setError(null);
     setNotice(null);
     try {
-      await api.updateWorkflowStatus(numericId, selectedStatus);
-      setNotice(`Workflow #${numericId} status updated to ${selectedStatus}.`);
+      await api.updateWorkflowStatus(numericId, selectedStatus, statusNote.trim() || undefined);
+      setStatusNote("");
+      setNotice("Claim progress updated.");
       await loadWorkflow();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update workflow status");
@@ -150,7 +151,7 @@ export function ClaimantWorkflowPage() {
           <StepBar
             steps={WORKFLOW_STEPS}
             currentStep={getWorkflowStep(detail.status)}
-            failed={detail.status === "DISPUTED" || detail.status === "WITHDRAWN"}
+            failed={["DISPUTED", "WITHDRAWN", "LAPSED"].includes(detail.status)}
           />
 
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E4E4E7] pb-4 mb-6">
@@ -165,27 +166,59 @@ export function ClaimantWorkflowPage() {
                 <StatusBadge status={humanLabel(detail.status)} />
               </div>
               <div className="mt-1 font-mono text-xs text-[#71717A] tabular-nums">
-                ASSET #{detail.asset_id} · {detail.account_mask}
+                ASSET #{detail.asset_id} · {detail.account_mask}{detail.claim_route && ` · ${humanLabel(detail.claim_route)}`}
               </div>
             </div>
 
-            <form onSubmit={handleStatusUpdate} className="flex items-center gap-2">
-              <select
-                value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value)}
-                className="input-ledger font-mono text-xs py-2 w-auto"
-              >
-                {WORKFLOW_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-              <button type="submit" disabled={updatingStatus} className="btn-primary">
-                {updatingStatus ? "SAVING..." : "UPDATE STATUS"}
-              </button>
-            </form>
           </div>
+
+          <section className="card-ledger p-4 mb-6 space-y-3 text-sm">
+            {detail.status === "SUBMITTED_TO_INSTITUTION" ? (
+              <p><strong>Waiting on {detail.institution_name}.</strong> Update the claim once the institution responds.</p>
+            ) : detail.status === "DISPUTED" ? (
+              <p><strong>Dispute recorded.</strong> Resume when the issue is resolved. {detail.dispute_note}</p>
+            ) : detail.status === "LAPSED" ? (
+              <p><strong>Tracking closed.</strong> {detail.lapse_reason}</p>
+            ) : detail.allowed_transitions.length === 0 ? (
+              <p>This claim is available as read-only history.</p>
+            ) : detail.next_item ? (
+              <div>
+                <p><strong>Next:</strong> {detail.next_item.title}</p>
+                {detail.next_item.source_url && (
+                  <a href={detail.next_item.source_url} target="_blank" rel="noopener noreferrer"
+                    className="mt-1 inline-block underline">Open official instructions</a>
+                )}
+              </div>
+            ) : (
+              <p>Required checklist complete. Submit the claim to {detail.institution_name} and record it here.</p>
+            )}
+            {detail.resolution_note && <p className="text-[#52525B]">Last resolution: {detail.resolution_note}</p>}
+            {detail.allowed_transitions.length > 0 && (
+              <form onSubmit={handleStatusUpdate} className="flex flex-wrap items-end gap-2">
+                <label className="text-xs text-[#52525B]">
+                  Update claim status
+                  <select value={selectedStatus} onChange={(e) => {
+                    setSelectedStatus(e.target.value);
+                    setStatusNote("");
+                  }} className="input-ledger mt-1">
+                    {detail.allowed_transitions.map((status) => (
+                      <option key={status} value={status}>{TRANSITION_LABELS[status]}</option>
+                    ))}
+                  </select>
+                </label>
+                {(selectedStatus === "DISPUTED" || selectedStatus === "RESUMED") && (
+                  <label className="text-xs text-[#52525B]">
+                    {selectedStatus === "DISPUTED" ? "What is blocking the claim?" : "How was the dispute resolved?"}
+                    <input required minLength={3} maxLength={500} value={statusNote}
+                      onChange={(e) => setStatusNote(e.target.value)} className="input-ledger mt-1" />
+                  </label>
+                )}
+                <button type="submit" disabled={updatingStatus} className="btn-primary">
+                  {updatingStatus ? "Saving…" : "Save status"}
+                </button>
+              </form>
+            )}
+          </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Deterministic Checklist */}
@@ -215,12 +248,15 @@ export function ClaimantWorkflowPage() {
                         <div className="flex items-start gap-3">
                           <button
                             type="button"
-                            disabled={isWaived}
+                            disabled={isWaived || !detail.can_edit_checklist}
+                            aria-label={`${isDone ? "Reopen" : "Complete"} ${item.title}`}
                             onClick={() => handleToggleItem(item)}
                             className="mt-0.5 text-[#09090B] disabled:opacity-40 disabled:cursor-not-allowed"
                             title={
                               isWaived
                                 ? "Waived by ProcessRule (system-only)"
+                                : !detail.can_edit_checklist
+                                ? `Checklist is locked while claim is ${humanLabel(detail.status)}`
                                 : "Toggle completion"
                             }
                           >
@@ -245,6 +281,10 @@ export function ClaimantWorkflowPage() {
                               <p className="mt-0.5 text-xs text-[#52525B] leading-relaxed">
                                 {item.description}
                               </p>
+                            )}
+                            {item.source_url && (
+                              <a href={item.source_url} target="_blank" rel="noopener noreferrer"
+                                className="mt-1 inline-block text-xs underline">Official source</a>
                             )}
                             <div className="mt-1.5 flex items-center gap-2 font-mono text-[10px] text-[#71717A]">
                               <span>{item.required ? "REQUIRED" : "OPTIONAL"}</span>
@@ -281,7 +321,7 @@ export function ClaimantWorkflowPage() {
                         <div className="min-w-0">
                           <div className="text-xs font-medium truncate">{doc.filename}</div>
                           <div className="font-mono text-[10px] text-[#71717A]">
-                            {doc.document_type}
+                            {humanLabel(doc.document_type)}
                           </div>
                         </div>
                         <button
@@ -323,7 +363,7 @@ export function ClaimantWorkflowPage() {
                   </ul>
                 )}
 
-                <form onSubmit={handleAppendCorrection} className="space-y-2.5">
+                {detail.allowed_transitions.length > 0 && <form onSubmit={handleAppendCorrection} className="space-y-2.5">
                   <textarea
                     required
                     minLength={3}
@@ -340,7 +380,7 @@ export function ClaimantWorkflowPage() {
                   >
                     {submittingNote ? "APPENDING..." : "APPEND CORRECTION"}
                   </button>
-                </form>
+                </form>}
               </div>
             </div>
           </div>

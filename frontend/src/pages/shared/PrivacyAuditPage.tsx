@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { humanLabel } from "../../utils/labels";
 import type { AuditLogResponse } from "../../types";
 
 export function PrivacyAuditPage() {
@@ -91,10 +92,10 @@ export function PrivacyAuditPage() {
             <select
               value={requestType}
               onChange={(e) => setRequestType(e.target.value as "DATA_EXPORT" | "DATA_ERASURE")}
-              className="input-ledger font-mono text-xs"
+              className="input-ledger text-xs"
             >
-              <option value="DATA_EXPORT">DATA_EXPORT</option>
-              <option value="DATA_ERASURE">DATA_ERASURE</option>
+              <option value="DATA_EXPORT">Download My Data (JSON Export)</option>
+              <option value="DATA_ERASURE">Request Account / Data Erasure</option>
             </select>
           </div>
 
@@ -114,7 +115,11 @@ export function PrivacyAuditPage() {
           </div>
 
           <button type="submit" disabled={submitting} className="btn-primary w-full">
-            {submitting ? "SUBMITTING..." : "RECORD PRIVACY REQUEST"}
+            {submitting
+              ? "Submitting…"
+              : requestType === "DATA_EXPORT"
+              ? "Download Data Export"
+              : "Submit Erasure Request"}
           </button>
           <p className="text-[11px] text-[#71717A] leading-relaxed">
             Erasure requests are blocked with HTTP 409 if active claim workflows require retention.
@@ -152,7 +157,7 @@ export function PrivacyAuditPage() {
                   {audit.events.map((ev) => (
                     <tr key={ev.event_id} className="hover:bg-[#F8F8F9]">
                       <td className="py-2.5 px-4 text-[#71717A] tabular-nums">#{ev.event_id}</td>
-                      <td className="py-2.5 px-4 font-medium text-[#09090B]">{ev.action}</td>
+                      <td className="py-2.5 px-4 font-sans font-medium text-[#09090B]">{humanLabel(ev.action)}</td>
                       <td className="py-2.5 px-4 text-[#52525B]">
                         {ev.target_type}:{ev.target_ref}
                       </td>

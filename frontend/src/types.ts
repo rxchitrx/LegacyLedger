@@ -12,6 +12,7 @@ export interface EstateProfile {
   estate_id: number;
   owner_person_id: number;
   status: string;
+  can_edit: boolean;
   created_at?: string;
 }
 
@@ -25,6 +26,7 @@ export interface Person {
   person_id: number;
   display_name: string;
   email?: string;
+  role?: UserRole | null;
 }
 
 export interface OwnerAsset {
@@ -34,6 +36,11 @@ export interface OwnerAsset {
   institution_name?: string;
   asset_type: string;
   account_mask: string;
+  documentation_status: string;
+  has_documents: boolean;
+  has_claimant: boolean;
+  missing_nomination_detail: boolean;
+  missing_checklist: boolean;
 }
 
 export interface OwnershipShare {
@@ -93,6 +100,7 @@ export interface ExtractedFieldItem {
 
 export interface ExtractionCandidate {
   extraction_id: string;
+  asset_type?: string;
   pg_document_id: number;
   owner_person_id: number;
   engine: string;
@@ -108,6 +116,7 @@ export interface ReleaseNotification {
 }
 
 export interface OwnerReleaseAlert {
+  can_veto: boolean;
   request_id: number;
   estate_id: number;
   status: string;
@@ -122,6 +131,7 @@ export interface ClaimantEstateOption {
   estate_id: number;
   owner_name: string;
   status: string;
+  demo_release_enabled: boolean;
 }
 
 export interface ClaimantReleaseRequest {
@@ -132,6 +142,9 @@ export interface ClaimantReleaseRequest {
   certificate_check_outcome: string;
   veto_started_at: string | null;
   veto_deadline_at: string | null;
+  verified_at: string | null;
+  check_reason: string | null;
+  has_current_certificate: boolean;
 }
 
 export interface ClaimantAssetRow {
@@ -151,7 +164,8 @@ export interface ChecklistItem {
   title: string;
   description: string | null;
   required: boolean;
-  waiver: boolean;
+  waiver: string | null;
+  source_url: string | null;
 }
 
 export interface WorkflowCorrection {
@@ -172,6 +186,13 @@ export interface WorkflowDetail {
   workflow_id: number;
   status: string;
   rule_version: string;
+  claim_route: string | null;
+  allowed_transitions: string[];
+  can_edit_checklist: boolean;
+  next_item: ChecklistItem | null;
+  dispute_note: string | null;
+  resolution_note: string | null;
+  lapse_reason: string | null;
   asset_id: number;
   asset_type: string;
   account_mask: string;
@@ -187,8 +208,10 @@ export interface ReleaseSummaryItem {
   account_mask: string;
   institution_name: string;
   release_outcome: string | null;
+  deferred_reason: string | null;
   workflow_id: number | null;
   workflow_status: string | null;
+  claimant_name?: string | null;
 }
 
 export interface ReleaseSummaryResponse {
@@ -212,6 +235,7 @@ export interface AuditLogResponse {
 export interface QASource {
   source_id: number;
   version: string;
+  url: string;
   chunk_count: number;
 }
 
@@ -219,6 +243,7 @@ export interface QACitation {
   chunk_id: number;
   source_id: number;
   source_version: string;
+  source_url: string;
   asset_class: string;
   section_ref: string;
   content: string;

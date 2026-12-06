@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Download, Trash2, Upload } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { api, downloadDocument } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -58,10 +59,10 @@ function buildInitialDraft(cand: ExtractionCandidate, institutions: Institution[
       map[k] = String(v ?? "");
     }
   }
-  const detectedType = String(map.asset_type || map.category || "BANK_ACCOUNT").toUpperCase();
+  const detectedType = String(cand.asset_type || map.asset_type || map.category || "BANK_ACCOUNT").toUpperCase();
   const matchedType = ASSET_TYPES.includes(detectedType) ? detectedType : "BANK_ACCOUNT";
   const detectedId = String(
-    map.raw_identifier || map.account_number || map.account_mask || map.folio_number || map.policy_number || ""
+    map.raw_identifier || map.account_number || map.folio_number || map.policy_number || ""
   );
   const detectedInst = String(map.institution || map.institution_name || "").toLowerCase();
   const matchedInst = institutions.find((i) => detectedInst && i.name.toLowerCase().includes(detectedInst));
@@ -84,7 +85,11 @@ export function OwnerDocumentsPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [documentType, setDocumentType] = useState("BANK_STATEMENT");
-  const [selectedAssetIds, setSelectedAssetIds] = useState<number[]>([]);
+  const [searchParams] = useSearchParams();
+  const [selectedAssetIds, setSelectedAssetIds] = useState<number[]>(() => {
+    const assetId = Number(searchParams.get("asset"));
+    return assetId > 0 ? [assetId] : [];
+  });
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -138,7 +143,9 @@ export function OwnerDocumentsPage() {
       setFile(null);
       setSelectedAssetIds([]);
       setNotice(
-        `Encrypted and saved document #${res.document_id}. Review what OCR detected below to save it as an official asset.`
+        res.extraction_id
+          ? `Encrypted and saved document #${res.document_id}. Review the extracted fields below.`
+          : `Encrypted and saved supporting document #${res.document_id}.`
       );
       await loadData();
     } catch (err) {
@@ -329,9 +336,12 @@ export function OwnerDocumentsPage() {
                           onChange={(e) =>
                             setDrafts((p) => ({ ...p, [cand.extraction_id]: { ...draft, raw_identifier: e.target.value } }))
                           }
-                          placeholder="Confirm account number..."
+                          placeholder="Enter the full identifier"
                           className="input-ledger font-mono text-xs py-1.5"
                         />
+                        <p className="mt-1 text-[11px] text-[#71717A]">
+                          Enter the full unmasked number from your original document (not XXXX-…).
+                        </p>
                       </div>
                       <button type="submit" disabled={busyId === cand.extraction_id} className="btn-primary w-full">
                         <CheckCircle2 className="h-3.5 w-3.5" />

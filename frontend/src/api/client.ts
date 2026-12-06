@@ -14,6 +14,8 @@ import type {
   WorkflowDetail,
 } from "../types";
 
+export const OWNER_RELEASE_VETOED = "legacyledger:owner-release-vetoed";
+
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") || "/api";
 
@@ -103,6 +105,9 @@ export const api = {
 
   // Owner Estate
   getOwnerEstate: () => request<OwnerEstateResponse>("/owner/estate"),
+  setupEstate: () => request<OwnerEstateResponse>("/owner/estate", { method: "POST" }),
+  removeDesignation: (assetId: number, claimantId: number) =>
+    request(`/owner/assets/${assetId}/designations/${claimantId}`, { method: "DELETE" }),
   createAsset: (payload: { institution_id: number; asset_type: string; raw_identifier: string }) =>
     request<{ asset_id: number }>("/owner/assets", {
       method: "POST",
@@ -143,7 +148,7 @@ export const api = {
     request<{
       document_id: number;
       version_id: string;
-      extraction_id: string;
+      extraction_id: string | null;
       engine: string;
       extracted_fields: unknown;
     }>("/owner/documents", {
@@ -166,11 +171,22 @@ export const api = {
 
   // Release & Veto
   getOwnerReleaseAlerts: () => request<OwnerReleaseAlert[]>("/owner/release-alerts"),
-  vetoReleaseRequest: (requestId: number) =>
-    request<{ status: string; request_id: number; estate_status: string }>(
+  vetoReleaseRequest: async (requestId: number) => {
+    const result = await request<{ status: string; request_id: number; estate_status: string }>(
       `/owner/release-requests/${requestId}/veto`,
       { method: "POST" }
-    ),
+    );
+    window.dispatchEvent(new CustomEvent<number>(OWNER_RELEASE_VETOED, { detail: result.request_id }));
+    return result;
+  },
+  reactivateEstate: async () => {
+    const result = await request<{ status: string; estate_id: number; estate_status: string }>(
+      "/owner/estate/reactivate",
+      { method: "POST" }
+    );
+    window.dispatchEvent(new CustomEvent<number>(OWNER_RELEASE_VETOED, { detail: result.estate_id }));
+    return result;
+  },
   getClaimantEstates: () => request<ClaimantEstateOption[]>("/claimant/estates"),
   getClaimantReleaseRequests: () => request<ClaimantReleaseRequest[]>("/claimant/release-requests"),
   submitReleaseRequest: (formData: FormData) =>
@@ -193,10 +209,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ status }),
     }),
-  updateWorkflowStatus: (workflowId: number, status: string) =>
+  updateWorkflowStatus: (workflowId: number, status: string, note?: string) =>
     request(`/workflows/${workflowId}/status`, {
       method: "POST",
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, note }),
     }),
   appendCorrection: (workflowId: number, proposed_note: string) =>
     request(`/workflows/${workflowId}/corrections`, {

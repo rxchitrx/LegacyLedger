@@ -1,27 +1,30 @@
 import React, { useEffect, useState } from "react";
-import { BookOpen, Search } from "lucide-react";
+import { BookOpen, ExternalLink, Search } from "lucide-react";
 import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import type { QAResponse, QASource } from "../../types";
 
 const ASSET_CLASSES = [
-  { value: "", label: "All Asset Classes" },
-  { value: "BANK_ACCOUNT", label: "BANK_ACCOUNT (RBI)" },
-  { value: "MUTUAL_FUND", label: "MUTUAL_FUND (SEBI)" },
-  { value: "INSURANCE", label: "INSURANCE (IRDAI)" },
+  { value: "", label: "All asset types" },
+  { value: "BANK_ACCOUNT", label: "Bank accounts" },
+  { value: "FIXED_DEPOSIT", label: "Fixed deposits" },
+  { value: "MUTUAL_FUND", label: "Mutual funds" },
+  { value: "DEMAT_EQUITY", label: "Demat and shares" },
+  { value: "INSURANCE", label: "Life insurance" },
+  { value: "PPF_EPF", label: "PPF and EPF" },
 ];
 
 const SAMPLE_QUESTIONS = [
   "What documents are required to settle a bank account claim with a registered nominee?",
   "How does mutual fund unit transmission work for a minor nominee?",
-  "What is the IRDAI claim settlement timeline for a life insurance policy?",
+  "How long does an LIC death claim take if it needs investigation?",
 ];
 
 export function ClaimantGuidancePage() {
   const [sources, setSources] = useState<QASource[]>([]);
   const [question, setQuestion] = useState("");
   const [assetClass, setAssetClass] = useState("");
-  const [topK, setTopK] = useState(3);
+  const [topK, setTopK] = useState(5);
   const [result, setResult] = useState<QAResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +39,7 @@ export function ClaimantGuidancePage() {
   const runQuery = async (q: string) => {
     if (q.trim().length < 3) return;
     setLoading(true);
+    setResult(null);
     setError(null);
     try {
       const res = await api.askQA({
@@ -59,10 +63,7 @@ export function ClaimantGuidancePage() {
   return (
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
-        <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          PGVECTOR SOURCE-ANCHORED RETRIEVAL (ADR 0003)
-        </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Cited Guidance Q&A</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Claim guidance</h1>
       </div>
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -72,15 +73,16 @@ export function ClaimantGuidancePage() {
           <form onSubmit={handleSubmit} className="card-ledger p-5 space-y-4">
             <div>
               <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1.5">
-                Ask Regulatory Claim Guidance
+                Ask about a claim
               </label>
               <textarea
                 required
                 minLength={3}
+                maxLength={500}
                 rows={3}
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Ask about RBI, SEBI, or IRDAI settlement procedures..."
+                placeholder="Ask about forms, documents, deadlines, or who can file a claim..."
                 className="input-ledger text-sm"
               />
             </div>
@@ -127,6 +129,7 @@ export function ClaimantGuidancePage() {
                   <button
                     key={sq}
                     type="button"
+                    disabled={loading}
                     onClick={() => {
                       setQuestion(sq);
                       runQuery(sq);
@@ -142,42 +145,28 @@ export function ClaimantGuidancePage() {
 
           {result && (
             <div className="space-y-4">
-              <div className="card-ledger p-5 border-[#09090B]">
-                <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A] mb-2">
-                  Top Cited Answer
-                </div>
-                <p className="text-sm leading-relaxed text-[#09090B]">
-                  {result.answer_summary}
-                </p>
-                {result.note && (
-                  <p className="mt-3 pt-3 border-t border-[#E4E4E7] font-mono text-[11px] text-[#71717A]">
-                    {result.note}
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-3">
-                <div className="font-mono text-xs uppercase tracking-wider font-semibold">
-                  Source Citations ({result.citations.length})
-                </div>
-                {result.citations.map((c) => (
-                  <div key={c.chunk_id} className="card-ledger p-4 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-mono text-xs font-semibold">
-                        {c.source_version} · {c.section_ref}
-                      </div>
-                      <div className="flex items-center gap-2 font-mono text-[11px] text-[#52525B]">
-                        <span>{c.asset_class}</span>
-                        <span>·</span>
-                        <span className="tabular-nums">
-                          SIM {(c.similarity * 100).toFixed(1)}%
-                        </span>
-                      </div>
-                    </div>
-                    <p className="text-xs leading-relaxed text-[#52525B]">{c.content}</p>
-                  </div>
-                ))}
-              </div>
+              {result.citations.length === 0 ? (
+                <p className="card-ledger p-5 text-sm">{result.answer_summary}</p>
+              ) : (
+                <section aria-label="Matching guidance" className="space-y-3">
+                  {result.citations.map((citation) => (
+                    <article key={citation.chunk_id} className="card-ledger p-5 space-y-2">
+                      <h2 className="text-sm font-semibold">{citation.section_ref}</h2>
+                      <p className="text-sm leading-relaxed text-[#3F3F46]">{citation.content}</p>
+                      <a
+                        href={citation.source_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-medium underline underline-offset-2"
+                      >
+                        {citation.source_version}
+                        <ExternalLink aria-hidden="true" className="h-3 w-3 shrink-0" />
+                      </a>
+                    </article>
+                  ))}
+                  {result.note && <p className="text-xs text-[#52525B]">{result.note}</p>}
+                </section>
+              )}
             </div>
           )}
         </div>
@@ -185,7 +174,7 @@ export function ClaimantGuidancePage() {
         <div className="card-ledger h-fit overflow-hidden">
           <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] flex items-center gap-2 font-mono text-xs uppercase tracking-wider font-semibold">
             <BookOpen className="h-3.5 w-3.5" />
-            Indexed Guidance Sources
+            Source library
           </div>
           {sources.length === 0 ? (
             <div className="p-4 text-xs text-[#71717A]">No guidance sources indexed.</div>
@@ -197,13 +186,17 @@ export function ClaimantGuidancePage() {
                   className="px-4 py-3 flex items-center justify-between gap-2"
                 >
                   <div>
-                    <div className="font-medium text-[#09090B]">{src.version}</div>
-                    <div className="font-mono text-[10px] text-[#71717A]">
-                      SOURCE #{src.source_id}
-                    </div>
+                    <a
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-medium text-[#09090B] underline underline-offset-2"
+                    >
+                      {src.version}
+                    </a>
                   </div>
                   <span className="font-mono text-[11px] text-[#52525B] tabular-nums">
-                    {src.chunk_count} chunks
+                    {src.chunk_count} topics
                   </span>
                 </li>
               ))}

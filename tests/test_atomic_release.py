@@ -1,16 +1,16 @@
 def test_sp_execute_atomic_release_savepoints_and_checklists(pg_conn):
     with pg_conn.cursor() as cur:
-        cur.execute("SELECT estate_id, owner_person_id FROM estate_profile LIMIT 1;")
+        cur.execute("SELECT estate_id, owner_person_id FROM estate_profile WHERE status = 'ACTIVE' ORDER BY estate_id LIMIT 1;")
         estate_id, owner_person_id = cur.fetchone()
 
         cur.execute("SELECT institution_id FROM institution LIMIT 1;")
         inst_id = cur.fetchone()[0]
 
-        cur.execute("SELECT person_id FROM person WHERE person_id <> %s LIMIT 1;", (owner_person_id,))
+        cur.execute("SELECT p.person_id FROM person p JOIN account a USING (account_id) WHERE p.person_id <> %s AND a.role = 'CLAIMANT' ORDER BY p.person_id LIMIT 1;", (owner_person_id,))
         claimant_id = cur.fetchone()[0]
 
         # Reset estate to ACTIVE so we can test a fresh release
-        cur.execute("UPDATE estate_profile SET status = 'ACTIVE' WHERE estate_id = %s;", (estate_id,))
+        cur.execute("UPDATE estate_profile SET status = 'PENDING_VERIFICATION' WHERE estate_id = %s;", (estate_id,))
 
         # 1. Ready + designated asset -> should be RELEASED
         cur.execute(
@@ -53,9 +53,9 @@ def test_sp_execute_atomic_release_savepoints_and_checklists(pg_conn):
             """
             INSERT INTO release_request (
                 claimant_person_id, estate_id, certificate_document_id,
-                status, certificate_check_outcome
+                status, certificate_check_outcome, verified_at, verification_reference, veto_deadline_at
             )
-            VALUES (%s, %s, %s, 'PENDING', 'PASSED')
+            VALUES (%s, %s, %s, 'PENDING', 'PASSED', NOW(), 'test-verification', NOW() - INTERVAL '1 second')
             RETURNING request_id;
             """,
             (claimant_id, estate_id, cert_doc_id),

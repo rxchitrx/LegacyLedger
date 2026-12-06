@@ -1,25 +1,42 @@
 from datetime import datetime, timezone
+import re
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 import psycopg
+from pymongo.errors import PyMongoError
 
 from legacyledger.auth import get_current_user
+from legacyledger.estate import lock_editable_estate, require_estate_assets
 from legacyledger.config import HMAC_KEY
 from legacyledger.db import get_mongo_db, get_pg_conn, make_actor_ref, write_audit
-from legacyledger.extraction.extractor import extract_statement_candidates
+from legacyledger.extraction.extractor import (
+    MAX_UPLOAD_BYTES,
+    DocumentValidationError,
+    extract_statement_candidates,
+)
 from legacyledger.storage.vault import delete_object, encrypt_and_store, read_and_decrypt
 
 router = APIRouter(tags=["Documents & Extraction"])
 
-ALLOWED_EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg", ".txt")
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+OWNER_DOCUMENT_TYPES = {
+    "BANK_STATEMENT", "MUTUAL_FUND_CAS", "INSURANCE_POLICY",
+    "FD_RECEIPT", "NOMINATION_FORM", "IDENTITY_PROOF",
+}
 
 
 class ConfirmExtractionIn(BaseModel):
     institution_id: int
     asset_type: str = Field(..., min_length=2)
-    raw_identifier: str = Field(..., min_length=4)
+    raw_identifier: str = Field(..., min_length=4, max_length=80)
+
+    @field_validator("raw_identifier")
+    @classmethod
+    def require_full_identifier(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 4 or re.search(r"[*•]|X{3,}", cleaned, re.IGNORECASE):
+            raise ValueError("Enter the full identifier shown on the original document.")
+        return cleaned
 
 
 @router.get("/owner/documents")
@@ -69,6 +86,7 @@ def delete_owner_document(document_id: int, user: dict = Depends(get_current_use
 
     try:
         with get_pg_conn() as conn, conn.cursor() as cur:
+            estate_id = lock_editable_estate(cur, user["person_id"])
             cur.execute(
                 "SELECT document_id FROM document WHERE document_id = %s AND uploader_person_id = %s;",
                 (document_id, user["person_id"]),
@@ -93,7 +111,7 @@ def delete_owner_document(document_id: int, user: dict = Depends(get_current_use
 
 
 @router.post("/owner/documents")
-async def upload_document(
+def upload_document(
     document_type: str = Form(...),
     asset_ids: str = Form("", description="Comma-separated asset IDs (optional M:N links)"),
     file: UploadFile = File(...),
@@ -103,64 +121,59 @@ async def upload_document(
         raise HTTPException(status_code=403, detail="Only owners can upload estate documents")
 
     filename = file.filename or "upload.pdf"
-    if not filename.lower().endswith(ALLOWED_EXTENSIONS):
-        raise HTTPException(status_code=400, detail=f"Unsupported file type. Allowed: {ALLOWED_EXTENSIONS}")
-
-    raw_bytes = await file.read()
-    if not raw_bytes or len(raw_bytes) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=400, detail="File must be non-empty and <= 10 MB")
-
-    vault_meta = encrypt_and_store(raw_bytes)
-    vault_object_id = vault_meta["vault_object_id"]
+    if document_type not in OWNER_DOCUMENT_TYPES:
+        raise HTTPException(status_code=422, detail="Choose a supported document type.")
+    raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    try:
+        extraction = extract_statement_candidates(raw_bytes, filename, document_type)
+    except DocumentValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     linked_ids = [int(x.strip()) for x in asset_ids.split(",") if x.strip().isdigit()]
+    vault_object_id = None
+    fields = extraction["extracted_fields"]
+    extraction_id = f"ext_{uuid.uuid4().hex}" if (fields and not linked_ids) else None
+    version_id = f"ver_{uuid.uuid4().hex}"
+    now = datetime.now(timezone.utc)
+    mongo_db = get_mongo_db()
     try:
         with get_pg_conn() as conn, conn.cursor() as cur:
+            estate_id = lock_editable_estate(cur, user["person_id"])
+            require_estate_assets(cur, estate_id, linked_ids)
+            vault_meta = encrypt_and_store(raw_bytes)
+            vault_object_id = vault_meta["vault_object_id"]
             cur.execute(
                 "INSERT INTO document (uploader_person_id, document_type) VALUES (%s, %s) RETURNING document_id;",
                 (user["person_id"], document_type),
             )
             document_id = cur.fetchone()[0]
-            for aid in linked_ids:
-                cur.execute(
-                    "INSERT INTO document_asset (document_id, asset_id) VALUES (%s, %s) ON CONFLICT DO NOTHING;",
-                    (document_id, aid),
-                )
+            for aid in set(linked_ids):
+                cur.execute("INSERT INTO document_asset (document_id, asset_id) VALUES (%s, %s)", (document_id, aid))
+            if linked_ids:
+                cur.execute("UPDATE asset SET documentation_status = 'READY' WHERE asset_id = ANY(%s)", (linked_ids,))
             write_audit(cur, "DOCUMENT_UPLOADED", make_actor_ref(user["account_id"]), "DOCUMENT", str(document_id))
-            conn.commit()
-    except psycopg.Error as exc:
-        delete_object(vault_object_id)
-        raise HTTPException(status_code=400, detail=str(exc).strip())
 
-    extraction = extract_statement_candidates(raw_bytes, filename)
-    extraction_id = f"ext_{uuid.uuid4().hex[:12]}"
-    version_id = f"ver_{uuid.uuid4().hex[:12]}"
-    now = datetime.now(timezone.utc)
-
-    mongo_db = get_mongo_db()
-    mongo_db["file_versions"].insert_one(
-        {
-            "version_id": version_id,
-            "pg_document_id": document_id,
-            "filename": filename,
-            "vault_object_id": vault_object_id,
-            "encryption": vault_meta["encryption"],
-            "sha256": vault_meta["sha256"],
-            "size_bytes": vault_meta["size_bytes"],
-            "uploaded_at": now,
-        }
-    )
-    mongo_db["extraction_candidates"].insert_one(
-        {
-            "extraction_id": extraction_id,
-            "pg_document_id": document_id,
-            "owner_person_id": user["person_id"],
-            "engine": extraction["engine"],
-            "status": "PENDING_OWNER_REVIEW",
-            "extracted_fields": extraction["extracted_fields"],
-            "created_at": now,
-        }
-    )
+            mongo_db["file_versions"].insert_one({
+                "version_id": version_id, "pg_document_id": document_id, "filename": filename,
+                "uploaded_at": now, **vault_meta,
+            })
+            if extraction_id:
+                mongo_db["extraction_candidates"].insert_one({
+                    "extraction_id": extraction_id, "pg_document_id": document_id,
+                    "owner_person_id": user["person_id"], "engine": extraction["engine"],
+                    "asset_type": extraction["asset_type"], "status": "PENDING_OWNER_REVIEW",
+                    "extracted_fields": fields, "created_at": now,
+                })
+    except (psycopg.Error, PyMongoError) as exc:
+        if vault_object_id:
+            try:
+                mongo_db["file_versions"].delete_one({"version_id": version_id})
+                if extraction_id:
+                    mongo_db["extraction_candidates"].delete_one({"extraction_id": extraction_id})
+            except PyMongoError:
+                pass
+            delete_object(vault_object_id)
+        raise HTTPException(status_code=503, detail="The document could not be saved. Try again.") from exc
 
     return {
         "document_id": document_id,
@@ -176,8 +189,12 @@ async def upload_document(
 def list_pending_extractions(user: dict = Depends(get_current_user)):
     if user["role"] != "OWNER":
         raise HTTPException(status_code=403, detail="Only owners can review extraction candidates")
-    mongo_db = get_mongo_db()
-    return list(mongo_db["extraction_candidates"].find({"status": "PENDING_OWNER_REVIEW"}, {"_id": 0}))
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT document_id FROM document WHERE uploader_person_id = %s", (user["person_id"],))
+        document_ids = [row[0] for row in cur.fetchall()]
+    return list(get_mongo_db()["extraction_candidates"].find(
+        {"status": "PENDING_OWNER_REVIEW", "pg_document_id": {"$in": document_ids}}, {"_id": 0},
+    ))
 
 
 @router.post("/owner/extractions/{extraction_id}/confirm")
@@ -190,18 +207,29 @@ def confirm_extraction(
         raise HTTPException(status_code=403, detail="Only owners can confirm extraction candidates")
 
     mongo_db = get_mongo_db()
-    cand = mongo_db["extraction_candidates"].find_one({"extraction_id": extraction_id})
+    cand = mongo_db["extraction_candidates"].find_one({
+        "extraction_id": extraction_id,
+        "status": "PENDING_OWNER_REVIEW",
+    })
     if not cand:
         raise HTTPException(status_code=404, detail="Extraction candidate not found")
 
     mask = f"XXXX-XXXX-{payload.raw_identifier[-4:]}"
     try:
         with get_pg_conn() as conn, conn.cursor() as cur:
-            cur.execute("SELECT estate_id FROM estate_profile WHERE owner_person_id = %s;", (user["person_id"],))
-            row = cur.fetchone()
-            if not row:
-                raise HTTPException(status_code=404, detail="Estate profile not found")
-            estate_id = row[0]
+            estate_id = lock_editable_estate(cur, user["person_id"])
+            cur.execute(
+                "SELECT 1 FROM document WHERE document_id = %s AND uploader_person_id = %s FOR UPDATE",
+                (cand.get("pg_document_id"), user["person_id"]),
+            )
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="Extraction candidate not found")
+            fields = cand.get("extracted_fields", [])
+            has_identifier = bool(fields.get("account_mask")) if isinstance(fields, dict) else any(
+                isinstance(field, dict) and field.get("field") == "account_mask" for field in fields
+            )
+            if not has_identifier:
+                raise HTTPException(status_code=422, detail="Upload a statement with a readable identifier before confirming.")
 
             cur.execute(
                 """
@@ -242,8 +270,12 @@ def download_document(document_id: int, user: dict = Depends(get_current_user)):
                 FROM document_asset da
                 JOIN asset_release_notice n ON n.asset_id = da.asset_id
                 JOIN workflow w ON w.notice_id = n.notice_id
-                JOIN workflow_permission wp ON wp.workflow_id = w.workflow_id
-                WHERE da.document_id = %s AND wp.claimant_person_id = %s
+                JOIN v_authorized_claimant_assets scoped ON scoped.workflow_id = w.workflow_id
+                JOIN release_request r ON r.request_id = n.request_id
+                JOIN estate_profile e ON e.estate_id = r.estate_id
+                JOIN document d ON d.document_id = da.document_id
+                WHERE da.document_id = %s AND scoped.claimant_person_id = %s
+                  AND (d.uploader_person_id = e.owner_person_id OR d.document_id = r.certificate_document_id)
                 LIMIT 1;
                 """,
                 (document_id, user["person_id"]),

@@ -9,7 +9,7 @@ import type { ClaimantEstateOption, ClaimantReleaseRequest } from "../../types";
 
 const RELEASE_STEPS = [
   { label: "Upload Certificate", hint: "Select estate & PDF/scan" },
-  { label: "Automated Check", hint: "Readability & owner name" },
+  { label: "Automated Check", hint: "Name, number & date of death" },
   { label: "2-Min Veto Window", hint: "Owner notified to verify" },
   { label: "Assets Unlocked", hint: "Claims appear in My Claims" },
 ];
@@ -25,8 +25,9 @@ function formatRemaining(deadlineIso: string | null, nowMs: number): string {
 
 function getLatestStep(req: ClaimantReleaseRequest | undefined): { step: number; failed: boolean } {
   if (!req) return { step: 0, failed: false };
+  if (req.status === "SUPERSEDED") return { step: 1, failed: true };
   if (req.certificate_check_outcome === "FAILED") return { step: 1, failed: true };
-  if (req.status === "PENDING") return { step: 2, failed: false };
+  if (req.status === "PENDING") return { step: req.veto_deadline_at ? 2 : 1, failed: false };
   return { step: 3, failed: req.status === "CANCELLED_BY_VETO" };
 }
 
@@ -50,10 +51,6 @@ export function ClaimantReleaseRequestsPage() {
       ]);
       setRequests(reqList);
       setEstates(estList);
-      if (!estateId && estList.length > 0) {
-        const activeFirst = estList.find((e) => e.status === "ACTIVE") || estList[0];
-        setEstateId(String(activeFirst.estate_id));
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load release requests");
     } finally {
@@ -64,25 +61,31 @@ export function ClaimantReleaseRequestsPage() {
   useEffect(() => {
     loadAll();
     const tick = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(tick);
+    const refresh = setInterval(loadAll, 10000);
+    return () => {
+      clearInterval(tick);
+      clearInterval(refresh);
+    };
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!certificate || !estateId) return;
+    if (!certificate || !selectedEstateId) return;
     setSubmitting(true);
     setError(null);
     setNotice(null);
     try {
       const fd = new FormData();
-      fd.append("estate_id", estateId);
+      fd.append("estate_id", selectedEstateId);
       fd.append("certificate", certificate);
 
       const res = await api.submitReleaseRequest(fd);
       setCertificate(null);
-      setNotice(
-        `Request #${res.request_id} recorded — Certificate check: ${res.certificate_check_outcome} (${res.reason}).`
-      );
+      if (res.certificate_check_outcome === "FAILED") {
+        setError(res.reason);
+      } else {
+        setNotice(`Request #${res.request_id} recorded. ${res.reason}`);
+      }
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to submit release request");
@@ -91,6 +94,20 @@ export function ClaimantReleaseRequestsPage() {
     }
   };
 
+  const eligibleEstates = estates.filter((estate) =>
+    estate.demo_release_enabled && (estate.status === "ACTIVE" ||
+      (estate.status === "PENDING_VERIFICATION" && requests.some((request) =>
+        request.estate_id === estate.estate_id && request.status === "PENDING" && !request.veto_deadline_at)))
+  );
+  const selectedEstateId = eligibleEstates.some((estate) => estate.estate_id === Number(estateId))
+    ? estateId : String(eligibleEstates[0]?.estate_id ?? "");
+  const isReplacement = requests.some((request) =>
+    request.estate_id === Number(selectedEstateId) && request.status === "PENDING" && (request.certificate_check_outcome === "FAILED" || !request.has_current_certificate)
+  );
+  const isDemoRetry = requests.some((request) =>
+    request.estate_id === Number(selectedEstateId) && request.status === "PENDING"
+      && request.certificate_check_outcome === "PASSED" && !request.veto_deadline_at
+  );
   const latest = requests[0];
   const { step, failed } = getLatestStep(latest);
 
@@ -102,7 +119,7 @@ export function ClaimantReleaseRequestsPage() {
         </div>
         <h1 className="text-2xl font-semibold tracking-tight mt-1">File Release Request</h1>
         <p className="mt-1 text-xs text-[#71717A]">
-          Upload an estate owner&apos;s death certificate to start the release process. LegacyLedger verifies readability and the owner&apos;s name, then opens a 2-minute live-owner veto window before unlocking assets.
+          Upload a clear copy showing the deceased person’s name, certificate or registration number, and date of death. For a synthetic demo estate, a passing certificate starts the owner’s veto window.
         </p>
       </div>
 
@@ -126,40 +143,42 @@ export function ClaimantReleaseRequestsPage() {
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
               Select Estate
             </label>
-            {estates.length > 0 ? (
+            {eligibleEstates.length > 0 ? (
               <select
                 required
-                value={estateId}
+                value={selectedEstateId}
                 onChange={(e) => setEstateId(e.target.value)}
                 className="input-ledger text-xs"
               >
-                {estates.map((est) => (
+                {eligibleEstates.map((est) => (
                   <option key={est.estate_id} value={est.estate_id}>
                     {est.owner_name} — Estate #{est.estate_id} ({humanLabel(est.status)})
                   </option>
                 ))}
               </select>
+            ) : estates.length > 0 ? (
+              <div className="border border-[#E4E4E7] bg-[#F8F8F9] p-3 text-xs text-[#52525B] space-y-1">
+                <div className="font-medium text-[#09090B]">No assigned estate is currently open for a new release request:</div>
+                {estates.map((est) => (
+                  <div key={est.estate_id}>
+                    {est.owner_name} — {humanLabel(est.status)}
+                    {!est.demo_release_enabled ? " (demo auto-release disabled)" : ""}
+                  </div>
+                ))}
+              </div>
             ) : (
-              <input
-                type="number"
-                min={1}
-                required
-                value={estateId}
-                onChange={(e) => setEstateId(e.target.value)}
-                placeholder="Enter Estate ID"
-                className="input-ledger font-mono text-xs"
-              />
+              <p className="text-xs text-[#52525B]">No assigned demo estate is available for release.</p>
             )}
           </div>
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              Death Certificate (PDF, scan, or text)
+              Death certificate (PDF, PNG, or JPEG)
             </label>
             <input
               type="file"
               required
-              accept=".pdf,.png,.jpg,.jpeg,.txt"
+              accept=".pdf,.png,.jpg,.jpeg"
               onChange={(e) => setCertificate(e.target.files?.[0] || null)}
               className="input-ledger text-xs"
             />
@@ -167,11 +186,11 @@ export function ClaimantReleaseRequestsPage() {
 
           <button
             type="submit"
-            disabled={submitting || !certificate || !estateId}
+            disabled={submitting || !certificate || !selectedEstateId}
             className="btn-primary w-full"
           >
             <Upload className="h-3.5 w-3.5" />
-            {submitting ? "CHECKING CERTIFICATE..." : "SUBMIT RELEASE REQUEST"}
+            {submitting ? "Checking certificate…" : isDemoRetry ? "Start demo veto window" : isReplacement ? "Replace certificate" : "Submit release request"}
           </button>
         </form>
 
@@ -208,13 +227,17 @@ export function ClaimantReleaseRequestsPage() {
                       </td>
                       <td className="py-3 px-4">
                         <StatusBadge status={r.certificate_check_outcome} />
+                        {r.status === "PENDING" && r.certificate_check_outcome === "FAILED" && (
+                          <p className="mt-1 text-[#52525B]">{r.check_reason || "Upload a corrected certificate."}</p>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <StatusBadge status={humanLabel(r.status)} />
                       </td>
                       <td className="py-3 px-4 font-mono tabular-nums text-[#52525B]">
                         {r.status === "PENDING"
-                          ? formatRemaining(r.veto_deadline_at, nowMs)
+                          ? r.veto_deadline_at ? formatRemaining(r.veto_deadline_at, nowMs)
+                            : r.certificate_check_outcome === "PASSED" ? "Demo window hasn’t started" : "Certificate needs correction"
                           : r.veto_deadline_at
                           ? new Date(r.veto_deadline_at).toLocaleString()
                           : "—"}

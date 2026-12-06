@@ -15,9 +15,9 @@ INSERT INTO person (account_id, display_name) VALUES
     (3, 'Priya Nair');
 
 -- 3. Estate Profiles (1 estate per owner)
-INSERT INTO estate_profile (owner_person_id, status) VALUES
-    (1, 'RELEASE_APPROVED'),
-    (4, 'ACTIVE');
+INSERT INTO estate_profile (owner_person_id, status, is_demo) VALUES
+    (1, 'ACTIVE', TRUE),
+    (4, 'ACTIVE', TRUE);
 
 -- 4. Institutions
 INSERT INTO institution (name) VALUES
@@ -34,6 +34,8 @@ INSERT INTO asset (estate_id, institution_id, asset_type, account_mask, identifi
      encode(hmac('CAMS-9912-SYNTHETIC', 'demo_local_hmac_key', 'sha256'), 'hex')),
     (2, 1, 'BANK_ACCOUNT', 'XXXX-XXXX-7771',
      encode(hmac('PRIYA-7771-SYNTHETIC', 'demo_local_hmac_key', 'sha256'), 'hex'));
+
+UPDATE asset SET documentation_status = 'INCOMPLETE_DOCUMENTATION' WHERE estate_id = 2;
 
 -- 6. Designations & Ownership Shares
 INSERT INTO designation (asset_id, claimant_person_id, claim_route) VALUES
@@ -74,27 +76,24 @@ INSERT INTO asset_release_notice (request_id, asset_id, outcome) VALUES
     (1, 1, 'RELEASED'),
     (1, 2, 'RELEASED');
 
-INSERT INTO process_rule (version) VALUES ('RBI-2026-v1'), ('SEBI-2026-v1');
-INSERT INTO guidance_source (version) VALUES ('RBI-MasterDir-2025'), ('SEBI-CAS-2025');
-INSERT INTO rule_source (rule_id, source_id) VALUES (1, 1), (2, 2);
-INSERT INTO rule_requirement (rule_id, required, waiver, title, description) VALUES
-    (1, TRUE, NULL, 'Certified Death Certificate & Claim Form (Annexure-A)',
-     'Submit attested death certificate along with the bank claim form and claimant KYC.'),
-    (2, TRUE, 'Threshold < Rs 5L', 'Indemnity Bond (Threshold < Rs 5L)',
-     'Required only when deposit balance exceeds simplified RBI threshold; waived below threshold.');
+INSERT INTO workflow (notice_id, rule_id, status)
+SELECT n.notice_id, pr.rule_id, CASE WHEN a.asset_type = 'BANK_ACCOUNT' THEN 'IN_PROGRESS' ELSE 'PENDING' END
+FROM asset_release_notice n JOIN asset a USING (asset_id)
+JOIN process_rule pr ON pr.asset_class = a.asset_type AND pr.claim_route = 'NOMINEE' AND pr.is_current
+ORDER BY n.notice_id;
 
-INSERT INTO workflow (notice_id, rule_id, status) VALUES
-    (1, 1, 'IN_PROGRESS'),
-    (2, 2, 'PENDING');
+INSERT INTO workflow_permission (workflow_id, claimant_person_id, access_mode)
+SELECT workflow_id, 2, 'READ_WRITE' FROM workflow ORDER BY workflow_id;
 
-INSERT INTO workflow_permission (workflow_id, claimant_person_id, access_mode) VALUES
-    (1, 2, 'READ_WRITE'),
-    (2, 2, 'READ_WRITE');
+INSERT INTO checklist_item (workflow_id, requirement_id, status)
+SELECT w.workflow_id, rr.requirement_id,
+       CASE WHEN rr.waiver IS NOT NULL THEN 'WAIVED' ELSE 'PENDING' END
+FROM workflow w JOIN rule_requirement rr USING (rule_id)
+ORDER BY w.workflow_id, rr.requirement_id;
 
-INSERT INTO checklist_item (workflow_id, requirement_id, status) VALUES
-    (1, 1, 'COMPLETED'),
-    (2, 2, 'PENDING');
+-- 9. Freeze the released estate only after its assets and relationships exist.
+UPDATE estate_profile SET status = 'RELEASE_APPROVED' WHERE estate_id = 1;
 
--- 9. Initial Audit Event
+-- 10. Initial Audit Event
 INSERT INTO audit_event (action, actor_ref, target_type, target_ref) VALUES
     ('ESTATE_RELEASE_APPROVED', NULL, 'ESTATE_PROFILE', '1');

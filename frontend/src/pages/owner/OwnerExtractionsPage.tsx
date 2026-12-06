@@ -38,13 +38,12 @@ function buildInitialDraft(
     }
   }
 
-  const detectedType = String(fields.asset_type || fields.category || "BANK_ACCOUNT").toUpperCase();
+  const detectedType = String(cand.asset_type || fields.asset_type || fields.category || "BANK_ACCOUNT").toUpperCase();
   const matchedType = ASSET_TYPES.includes(detectedType) ? detectedType : "BANK_ACCOUNT";
   const detectedId = String(
     fields.raw_identifier ||
       fields.account_number ||
-      fields.account_mask ||
-      fields.folio_number ||
+        fields.folio_number ||
       fields.policy_number ||
       ""
   );
@@ -242,7 +241,7 @@ export function OwnerExtractionsPage() {
                           onChange={(e) =>
                             updateDraft(cand.extraction_id, { raw_identifier: e.target.value })
                           }
-                          placeholder="Confirm full identifier..."
+                          placeholder="Enter the full identifier"
                           className="input-ledger font-mono text-xs"
                         />
                       </div>

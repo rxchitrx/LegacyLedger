@@ -18,7 +18,7 @@ const LABEL_MAP: Record<string, string> = {
   LEGAL_HEIR: "Legal Heir",
   NOMINEE: "Nominee",
   ACTIVE: "Active (Private)",
-  PENDING_VERIFICATION: "Veto Window Open",
+  PENDING_VERIFICATION: "Release Pending",
   RELEASE_APPROVED: "Released (Frozen)",
   DISPUTED: "Disputed (Vetoed)",
   ARCHIVED: "Archived",

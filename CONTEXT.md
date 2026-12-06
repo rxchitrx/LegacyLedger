@@ -20,7 +20,7 @@
   - Exactly one profile exists per owner and contains all of that owner's declared assets and related estate information. The owner creates it explicitly by choosing **Set up my estate**.
   - `ACTIVE`: Normal operational state. The owner can add/modify assets, documents, nominees, and designated claimants. Claimants have zero access.
   - `PENDING_VERIFICATION`: A claimant submits a death certificate to start a release request. Once basic certificate checks pass, an in-app alert and simulated email and WhatsApp records are created for the Owner as the Veto Window starts. The in-app alert remains visible until opened or acted on; no external messages are sent (ADR 0033). If no veto occurs before the window expires, the system approves the release automatically (ADR 0030).
-  - `DISPUTED`: The living owner exercised their veto ("I am alive"), canceling the release event and triggering an immutable security audit alert. A later request can be filed only after an out-of-app resolution; no app administrator clears the estate.
+  - `DISPUTED`: The living owner exercised their veto ("I am alive"), canceling the release event and triggering an immutable security audit alert. The owner can edit the estate again. A later request can be filed only after an out-of-app resolution; no app administrator clears the estate.
   - `RELEASE_APPROVED`: The veto window elapsed without an owner veto, so the system approved release automatically. An atomic ACID transaction executes:
     1. Status moves to `RELEASE_APPROVED`.
     2. Asset-specific `Workflow` records and `ChecklistItem` rows are generated.

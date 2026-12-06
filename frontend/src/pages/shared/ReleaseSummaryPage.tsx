@@ -62,6 +62,7 @@ export function ReleaseSummaryPage() {
                   <td className="py-3 px-4 font-mono text-xs tabular-nums">{item.account_mask}</td>
                   <td className="py-3 px-4">
                     <StatusBadge status={item.release_outcome || "NOT_RELEASED"} />
+                    {item.deferred_reason && <p className="mt-1 text-xs text-[#52525B]">{item.deferred_reason}</p>}
                   </td>
                   <td className="py-3 px-4">
                     {item.workflow_id ? (

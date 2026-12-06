@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ShieldAlert } from "lucide-react";
-import { api } from "../api/client";
+import { api, OWNER_RELEASE_VETOED } from "../api/client";
 import type { OwnerReleaseAlert } from "../types";
 
 export function VetoBanner() {
@@ -9,22 +9,17 @@ export function VetoBanner() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const vetoedRequests = useRef(new Set<number>());
+
   const loadAlerts = async () => {
     try {
       const alerts = await api.getOwnerReleaseAlerts();
       const now = Date.now();
-      const active = alerts.find(
-        (a) =>
-          a.status === "PENDING" &&
-          a.veto_deadline_at &&
-          new Date(a.veto_deadline_at).getTime() > now
-      );
+      const active = alerts.find((alert) => alert.can_veto && !vetoedRequests.current.has(alert.request_id));
       setActiveAlert(active || null);
-      if (active?.veto_deadline_at) {
-        setRemainingSec(
-          Math.max(0, Math.floor((new Date(active.veto_deadline_at).getTime() - now) / 1000))
-        );
-      }
+      setRemainingSec(active?.veto_deadline_at
+        ? Math.max(0, Math.ceil((new Date(active.veto_deadline_at).getTime() - now) / 1000))
+        : 0);
     } catch {
       // silent background check
     }
@@ -33,7 +28,16 @@ export function VetoBanner() {
   useEffect(() => {
     loadAlerts();
     const poll = setInterval(loadAlerts, 10000);
-    return () => clearInterval(poll);
+    const clearVetoedAlert = (event: Event) => {
+      const requestId = (event as CustomEvent<number>).detail;
+      vetoedRequests.current.add(requestId);
+      setActiveAlert((current) => current?.request_id === requestId ? null : current);
+    };
+    window.addEventListener(OWNER_RELEASE_VETOED, clearVetoedAlert);
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener(OWNER_RELEASE_VETOED, clearVetoedAlert);
+    };
   }, []);
 
   useEffect(() => {
@@ -41,7 +45,7 @@ export function VetoBanner() {
     const tick = setInterval(() => {
       const diff = Math.max(
         0,
-        Math.floor((new Date(activeAlert.veto_deadline_at!).getTime() - Date.now()) / 1000)
+        Math.ceil((new Date(activeAlert.veto_deadline_at!).getTime() - Date.now()) / 1000)
       );
       setRemainingSec(diff);
       if (diff === 0) setActiveAlert(null);
@@ -56,7 +60,7 @@ export function VetoBanner() {
     try {
       await api.vetoReleaseRequest(activeAlert.request_id);
       setActiveAlert(null);
-      setFeedback("Veto exercised. Release request cancelled and estate marked DISPUTED.");
+      setFeedback("Release blocked. You can edit your estate again.");
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Failed to exercise veto");
     } finally {
@@ -92,7 +96,7 @@ export function VetoBanner() {
           <span>Filed by {activeAlert.claimant_name}</span>
           <span className="mx-2 text-white/50">|</span>
           <span className="font-mono tabular-nums font-semibold">
-            VETO WINDOW: {mins}:{secs}
+            {activeAlert.veto_deadline_at ? `Veto window ${mins}:${secs}` : "Veto window hasn’t started"}
           </span>
         </div>
       </div>
@@ -101,7 +105,7 @@ export function VetoBanner() {
         disabled={busy}
         className="bg-white text-[#09090B] px-4 py-1.5 text-xs font-mono font-semibold uppercase tracking-wider hover:bg-[#E4E4E7] disabled:opacity-50"
       >
-        {busy ? "EXERCISING VETO..." : "EXERCISE VETO — I AM ALIVE"}
+        {busy ? "Blocking…" : "I’m alive. Block release"}
       </button>
     </div>
   );
