@@ -24,19 +24,33 @@ function buildInitialDraft(
   cand: ExtractionCandidate,
   institutions: Institution[]
 ): DraftForm {
-  const fields = cand.extracted_fields || {};
+  const raw = cand.extracted_fields;
+  const fields: Record<string, string> = {};
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item.field === "string") {
+        fields[item.field] = String(item.value ?? "");
+      }
+    }
+  } else if (raw && typeof raw === "object") {
+    for (const [k, v] of Object.entries(raw)) {
+      fields[k] = String(v ?? "");
+    }
+  }
+
   const detectedType = String(fields.asset_type || fields.category || "BANK_ACCOUNT").toUpperCase();
   const matchedType = ASSET_TYPES.includes(detectedType) ? detectedType : "BANK_ACCOUNT";
   const detectedId = String(
     fields.raw_identifier ||
       fields.account_number ||
+      fields.account_mask ||
       fields.folio_number ||
       fields.policy_number ||
       ""
   );
   const detectedInstName = String(fields.institution || fields.institution_name || "").toLowerCase();
-  const matchedInst = institutions.find((i) =>
-    detectedInstName && i.name.toLowerCase().includes(detectedInstName)
+  const matchedInst = institutions.find(
+    (i) => detectedInstName && i.name.toLowerCase().includes(detectedInstName)
   );
 
   return {

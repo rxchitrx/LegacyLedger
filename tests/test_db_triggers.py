@@ -5,7 +5,14 @@ import pytest
 def test_trg_nomination_allocation_cap(pg_conn):
     """Trigger 1 (ADR 0010): Total nominee allocation per asset cannot exceed 100%."""
     with pg_conn.cursor() as cur:
-        cur.execute("SELECT asset_id FROM asset LIMIT 1;")
+        cur.execute(
+            """
+            SELECT a.asset_id FROM asset a
+            JOIN estate_profile e ON e.estate_id = a.estate_id
+            WHERE e.status = 'ACTIVE'
+            LIMIT 1;
+            """
+        )
         asset_id = cur.fetchone()[0]
 
         cur.execute("SELECT person_id FROM person ORDER BY person_id LIMIT 2;")
@@ -21,13 +28,14 @@ def test_trg_nomination_allocation_cap(pg_conn):
         )
 
         with pytest.raises(psycopg.DatabaseError, match="exceeds 100%"):
-            cur.execute(
-                """
-                INSERT INTO nomination (asset_id, nominee_person_id, allocation_pct, is_minor)
-                VALUES (%s, %s, 45.00, FALSE);
-                """,
-                (asset_id, p2),
-            )
+            with pg_conn.transaction():
+                cur.execute(
+                    """
+                    INSERT INTO nomination (asset_id, nominee_person_id, allocation_pct, is_minor)
+                    VALUES (%s, %s, 45.00, FALSE);
+                    """,
+                    (asset_id, p2),
+                )
 
 
 def test_trg_audit_append_only(pg_conn):
@@ -43,40 +51,43 @@ def test_trg_audit_append_only(pg_conn):
         event_id = cur.fetchone()[0]
 
         with pytest.raises(psycopg.DatabaseError, match="append-only"):
-            cur.execute("UPDATE audit_event SET action = 'TAMPERED' WHERE event_id = %s;", (event_id,))
+            with pg_conn.transaction():
+                cur.execute("UPDATE audit_event SET action = 'TAMPERED' WHERE event_id = %s;", (event_id,))
 
         with pytest.raises(psycopg.DatabaseError, match="append-only"):
-            cur.execute("DELETE FROM audit_event WHERE event_id = %s;", (event_id,))
+            with pg_conn.transaction():
+                cur.execute("DELETE FROM audit_event WHERE event_id = %s;", (event_id,))
 
 
 def test_trg_estate_freeze_post_release(pg_conn):
     """Trigger 3 (ADR 0015): RELEASE_APPROVED estate freezes asset, ownership_share, and nomination."""
     with pg_conn.cursor() as cur:
-        cur.execute("SELECT estate_id FROM estate_profile LIMIT 1;")
+        cur.execute("SELECT estate_id FROM estate_profile WHERE status = 'RELEASE_APPROVED' LIMIT 1;")
         estate_id = cur.fetchone()[0]
 
-        cur.execute("UPDATE estate_profile SET status = 'RELEASE_APPROVED' WHERE estate_id = %s;", (estate_id,))
+        with pytest.raises(psycopg.DatabaseError, match="frozen"):
+            with pg_conn.transaction():
+                cur.execute("UPDATE asset SET asset_type = 'FROZEN_TEST' WHERE estate_id = %s;", (estate_id,))
 
         with pytest.raises(psycopg.DatabaseError, match="frozen"):
-            cur.execute("UPDATE asset SET asset_type = 'FROZEN_TEST' WHERE estate_id = %s;", (estate_id,))
+            with pg_conn.transaction():
+                cur.execute(
+                    """
+                    UPDATE ownership_share SET ownership_share = 50.00
+                    WHERE asset_id IN (SELECT asset_id FROM asset WHERE estate_id = %s);
+                    """,
+                    (estate_id,),
+                )
 
         with pytest.raises(psycopg.DatabaseError, match="frozen"):
-            cur.execute(
-                """
-                UPDATE ownership_share SET ownership_share = 50.00
-                WHERE asset_id IN (SELECT asset_id FROM asset WHERE estate_id = %s);
-                """,
-                (estate_id,),
-            )
-
-        with pytest.raises(psycopg.DatabaseError, match="frozen"):
-            cur.execute(
-                """
-                DELETE FROM nomination
-                WHERE asset_id IN (SELECT asset_id FROM asset WHERE estate_id = %s);
-                """,
-                (estate_id,),
-            )
+            with pg_conn.transaction():
+                cur.execute(
+                    """
+                    DELETE FROM nomination
+                    WHERE asset_id IN (SELECT asset_id FROM asset WHERE estate_id = %s);
+                    """,
+                    (estate_id,),
+                )
 
 
 def test_trg_document_deletion_integrity(pg_conn):
@@ -103,7 +114,6 @@ def test_trg_document_deletion_integrity(pg_conn):
         doc_id = cur.fetchone()[0]
         cur.execute("INSERT INTO document_asset (document_id, asset_id) VALUES (%s, %s);", (doc_id, asset_id))
 
-        # Deleting the document cascades to document_asset and fires trg_document_deletion_integrity
         cur.execute("DELETE FROM document WHERE document_id = %s;", (doc_id,))
 
         cur.execute("SELECT documentation_status FROM asset WHERE asset_id = %s;", (asset_id,))

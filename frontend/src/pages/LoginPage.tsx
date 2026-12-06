@@ -27,9 +27,9 @@ export function LoginPage() {
     }
   };
 
-  const quickFill = (u: string) => {
+  const quickFill = (u: string, p: string) => {
     setUsername(u);
-    setPassword("demo1234");
+    setPassword(p);
   };
 
   return (
@@ -98,22 +98,30 @@ export function LoginPage() {
             <div className="mt-3 space-y-2 text-xs">
               <button
                 type="button"
-                onClick={() => quickFill("arjun.owner")}
+                onClick={() => quickFill("priya.owner", "owner_demo_pass")}
                 className="w-full text-left px-3 py-2 border border-[#E4E4E7] hover:border-[#09090B] flex items-center justify-between"
               >
-                <span className="font-mono font-medium">arjun.owner</span>
-                <span className="font-mono text-[10px] uppercase text-[#71717A]">OWNER</span>
+                <span className="font-mono font-medium">priya.owner</span>
+                <span className="font-mono text-[10px] uppercase text-[#71717A]">OWNER (ACTIVE)</span>
               </button>
               <button
                 type="button"
-                onClick={() => quickFill("meera.claimant")}
+                onClick={() => quickFill("arjun.owner", "owner_demo_pass")}
+                className="w-full text-left px-3 py-2 border border-[#E4E4E7] hover:border-[#09090B] flex items-center justify-between"
+              >
+                <span className="font-mono font-medium">arjun.owner</span>
+                <span className="font-mono text-[10px] uppercase text-[#71717A]">OWNER (RELEASED)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => quickFill("meera.claimant", "claimant_demo_pass")}
                 className="w-full text-left px-3 py-2 border border-[#E4E4E7] hover:border-[#09090B] flex items-center justify-between"
               >
                 <span className="font-mono font-medium">meera.claimant</span>
                 <span className="font-mono text-[10px] uppercase text-[#71717A]">CLAIMANT</span>
               </button>
               <p className="text-[11px] text-[#71717A]">
-                Password matches your seeded demo account (adjust if customized in <code className="font-mono">001_demo_seed.sql</code>).
+                Click any account to auto-fill seeded credentials from <code className="font-mono">001_demo_seed.sql</code>.
               </p>
             </div>
           )}

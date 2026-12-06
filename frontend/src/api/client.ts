@@ -144,7 +144,7 @@ export const api = {
       version_id: string;
       extraction_id: string;
       engine: string;
-      extracted_fields: Record<string, unknown>;
+      extracted_fields: unknown;
     }>("/owner/documents", {
       method: "POST",
       body: formData,

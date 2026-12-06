@@ -84,13 +84,20 @@ export interface OwnerDocument {
   uploaded_at: string | null;
 }
 
+export interface ExtractedFieldItem {
+  field: string;
+  value: string;
+  confidence?: number;
+  page?: number;
+}
+
 export interface ExtractionCandidate {
   extraction_id: string;
   pg_document_id: number;
   owner_person_id: number;
   engine: string;
   status: string;
-  extracted_fields: Record<string, unknown>;
+  extracted_fields: Record<string, unknown> | ExtractedFieldItem[];
   created_at: string;
 }
 
