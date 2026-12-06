@@ -4,6 +4,11 @@ PostgreSQL guidance_chunk with 384-dim pgvector embeddings.
 
 Run: .venv/bin/python seed/003_seed_guidance_chunks.py
 """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from legacyledger.db import get_pg_conn
 from legacyledger.rag.embeddings import embed_text, to_pgvector_literal
 
