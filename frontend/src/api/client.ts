@@ -1,0 +1,222 @@
+import type {
+  AuditLogResponse,
+  AuthUser,
+  ClaimantAssetRow,
+  ClaimantReleaseRequest,
+  ExtractionCandidate,
+  OwnerDocument,
+  OwnerEstateResponse,
+  OwnerReleaseAlert,
+  QAResponse,
+  QASource,
+  ReleaseSummaryResponse,
+  WorkflowDetail,
+} from "../types";
+
+export const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
+
+export class ApiError extends Error {
+  status: number;
+  detail: string;
+
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isFormData = init.body instanceof FormData;
+  const headers: Record<string, string> = {
+    ...(isFormData ? {} : { "Content-Type": "application/json" }),
+    ...(init.headers as Record<string, string>),
+  };
+
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    credentials: "include",
+    headers,
+  });
+
+  if (!res.ok) {
+    let detail = `Request failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === "string") {
+        detail = body.detail;
+      } else if (Array.isArray(body?.detail)) {
+        detail = body.detail.map((d: { msg?: string }) => d.msg).filter(Boolean).join("; ");
+      }
+    } catch {
+      // ignore non-JSON error bodies
+    }
+    throw new ApiError(res.status, detail);
+  }
+
+  return res.json() as Promise<T>;
+}
+
+export async function downloadDocument(documentId: number, fallbackFilename?: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/documents/${documentId}/download`, {
+    method: "GET",
+    credentials: "include",
+  });
+
+  if (!res.ok) {
+    let detail = `Download failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(res.status, detail);
+  }
+
+  const blob = await res.blob();
+  const disposition = res.headers.get("Content-Disposition") || "";
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename || `document_${documentId}`;
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export const api = {
+  // Auth
+  login: (username: string, password: string) =>
+    request<{ status: string; user: AuthUser }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  me: () => request<AuthUser>("/auth/me"),
+  logout: () => request<{ status: string }>("/auth/logout", { method: "POST" }),
+
+  // Owner Estate
+  getOwnerEstate: () => request<OwnerEstateResponse>("/owner/estate"),
+  createAsset: (payload: { institution_id: number; asset_type: string; raw_identifier: string }) =>
+    request<{ asset_id: number }>("/owner/assets", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateAsset: (assetId: number, payload: { asset_type?: string; account_mask?: string }) =>
+    request(`/owner/assets/${assetId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  addOwnership: (assetId: number, payload: { person_id: number; ownership_share: number }) =>
+    request(`/owner/assets/${assetId}/ownership`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  addNomination: (
+    assetId: number,
+    payload: {
+      nominee_person_id: number;
+      appointee_person_id?: number | null;
+      allocation_pct: number;
+      is_minor: boolean;
+    }
+  ) =>
+    request(`/owner/assets/${assetId}/nominations`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  addDesignation: (assetId: number, payload: { claimant_person_id: number; claim_route: string }) =>
+    request(`/owner/assets/${assetId}/designations`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // Documents & Extractions
+  listOwnerDocuments: () => request<OwnerDocument[]>("/owner/documents"),
+  uploadDocument: (formData: FormData) =>
+    request<{
+      document_id: number;
+      version_id: string;
+      extraction_id: string;
+      engine: string;
+      extracted_fields: Record<string, unknown>;
+    }>("/owner/documents", {
+      method: "POST",
+      body: formData,
+    }),
+  deleteOwnerDocument: (documentId: number) =>
+    request<{ status: string; document_id: number }>(`/owner/documents/${documentId}`, {
+      method: "DELETE",
+    }),
+  listExtractions: () => request<ExtractionCandidate[]>("/owner/extractions"),
+  confirmExtraction: (
+    extractionId: string,
+    payload: { institution_id: number; asset_type: string; raw_identifier: string }
+  ) =>
+    request(`/owner/extractions/${extractionId}/confirm`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // Release & Veto
+  getOwnerReleaseAlerts: () => request<OwnerReleaseAlert[]>("/owner/release-alerts"),
+  vetoReleaseRequest: (requestId: number) =>
+    request<{ status: string; request_id: number; estate_status: string }>(
+      `/owner/release-requests/${requestId}/veto`,
+      { method: "POST" }
+    ),
+  getClaimantReleaseRequests: () => request<ClaimantReleaseRequest[]>("/claimant/release-requests"),
+  submitReleaseRequest: (formData: FormData) =>
+    request<{
+      request_id: number;
+      certificate_check_outcome: string;
+      reason: string;
+      veto_started_at: string | null;
+      veto_deadline_at: string | null;
+    }>("/claimant/release-requests", {
+      method: "POST",
+      body: formData,
+    }),
+
+  // Claimant Workflows, Summary & Privacy
+  getMyClaimantAssets: () => request<ClaimantAssetRow[]>("/claimants/me/assets"),
+  getWorkflowDetail: (workflowId: number) => request<WorkflowDetail>(`/workflows/${workflowId}`),
+  updateChecklistItem: (workflowId: number, itemId: number, status: "PENDING" | "COMPLETED") =>
+    request(`/workflows/${workflowId}/checklist/${itemId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }),
+  updateWorkflowStatus: (workflowId: number, status: string) =>
+    request(`/workflows/${workflowId}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    }),
+  appendCorrection: (workflowId: number, proposed_note: string) =>
+    request(`/workflows/${workflowId}/corrections`, {
+      method: "POST",
+      body: JSON.stringify({ proposed_note }),
+    }),
+  getReleaseSummary: () => request<ReleaseSummaryResponse>("/release-summary"),
+  getPrivacyAudit: () => request<AuditLogResponse>("/privacy/audit"),
+  submitPrivacyRequest: (payload: { request_type: "DATA_ERASURE" | "DATA_EXPORT"; reason: string }) =>
+    request<{ status: string; request_type: string; actor_ref: string; recent_audit_log: unknown[] }>(
+      "/privacy/requests",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  // Guidance Q&A
+  getQASources: () => request<QASource[]>("/qa/sources"),
+  askQA: (payload: { question: string; asset_class?: string; top_k?: number }) =>
+    request<QAResponse>("/qa/ask", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};
