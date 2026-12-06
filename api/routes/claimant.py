@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 import psycopg
 
 from legacyledger.auth import get_current_user
-from legacyledger.db import get_pg_conn, make_actor_ref, write_audit
+from legacyledger.db import get_mongo_db, get_pg_conn, make_actor_ref, write_audit
 
 router = APIRouter(tags=["Claimant Workflows & Privacy"])
 
@@ -58,7 +58,6 @@ def get_my_claimant_assets(user: dict = Depends(get_current_user)):
 
 @router.get("/release-summary")
 def get_release_summary(user: dict = Depends(get_current_user)):
-    """Scoped Estate Release Summary (Form 7 / ADR 0040)."""
     with get_pg_conn() as conn, conn.cursor() as cur:
         if user["role"] == "CLAIMANT":
             cur.execute(
@@ -119,7 +118,7 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
 
         cur.execute(
             """
-            SELECT c.item_id, c.status, rr.required, rr.waiver
+            SELECT c.item_id, c.status, rr.title, rr.description, rr.required, rr.waiver
             FROM checklist_item c
             JOIN rule_requirement rr ON rr.requirement_id = c.requirement_id
             WHERE c.workflow_id = %s
@@ -131,7 +130,7 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
 
         cur.execute(
             """
-            SELECT correction_id, claimant_person_id, unverified
+            SELECT correction_id, claimant_person_id, proposed_note, unverified
             FROM correction
             WHERE workflow_id = %s
             ORDER BY correction_id;
@@ -139,7 +138,33 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
             (workflow_id,),
         )
         workflow["corrections"] = _rows_to_dicts(cur)
-        return workflow
+
+        cur.execute(
+            """
+            SELECT d.document_id, d.document_type, d.is_optional
+            FROM document_asset da
+            JOIN document d ON d.document_id = da.document_id
+            WHERE da.asset_id = %s
+            ORDER BY d.document_id;
+            """,
+            (workflow["asset_id"],),
+        )
+        doc_rows = cur.fetchall()
+
+    mongo_db = get_mongo_db()
+    documents = []
+    for doc_id, doc_type, is_opt in doc_rows:
+        ver = mongo_db["file_versions"].find_one({"pg_document_id": doc_id}, sort=[("uploaded_at", -1)])
+        documents.append(
+            {
+                "document_id": doc_id,
+                "document_type": doc_type,
+                "is_optional": is_opt,
+                "filename": ver.get("filename") if ver else f"document_{doc_id}",
+            }
+        )
+    workflow["documents"] = documents
+    return workflow
 
 
 @router.patch("/workflows/{workflow_id}/checklist/{item_id}")
@@ -195,7 +220,7 @@ def update_workflow_status(
             if not cur.fetchone():
                 raise HTTPException(status_code=403, detail="No permission on this workflow")
 
-            cur.execute("UPDATE workflow SET status = %s WHERE workflow_id = %s;", (payload.status, workflow_id))
+            cur.execute("UPDATE workflow SET status = %s, updated_at = NOW() WHERE workflow_id = %s;", (payload.status, workflow_id))
             write_audit(cur, f"WORKFLOW_{payload.status}", make_actor_ref(user["account_id"]), "WORKFLOW", str(workflow_id))
             conn.commit()
         return {"status": "updated", "workflow_id": workflow_id, "workflow_status": payload.status}
@@ -209,7 +234,7 @@ def append_correction(
     payload: CorrectionIn,
     user: dict = Depends(get_current_user),
 ):
-    """Append-only unverified correction (original frozen asset stays unchanged, ADR 0028)."""
+    """Append-only unverified correction persisting proposed_note (ADR 0028)."""
     if user["role"] != "CLAIMANT":
         raise HTTPException(status_code=403, detail="Only claimants can submit corrections")
 
@@ -223,21 +248,43 @@ def append_correction(
 
         cur.execute(
             """
-            INSERT INTO correction (workflow_id, claimant_person_id, unverified)
-            VALUES (%s, %s, TRUE)
+            INSERT INTO correction (workflow_id, claimant_person_id, proposed_note, unverified)
+            VALUES (%s, %s, %s, TRUE)
             RETURNING correction_id;
             """,
-            (workflow_id, user["person_id"]),
+            (workflow_id, user["person_id"], payload.proposed_note),
         )
         correction_id = cur.fetchone()[0]
         write_audit(cur, "CORRECTION_APPENDED", make_actor_ref(user["account_id"]), "CORRECTION", str(correction_id))
         conn.commit()
-    return {"status": "appended", "correction_id": correction_id, "unverified": True}
+    return {
+        "status": "appended",
+        "correction_id": correction_id,
+        "proposed_note": payload.proposed_note,
+        "unverified": True,
+    }
+
+
+@router.get("/privacy/audit")
+def get_my_audit_log(user: dict = Depends(get_current_user)):
+    """Read-only audit log for the authenticated user without triggering a DPDP request."""
+    actor_ref = make_actor_ref(user["account_id"])
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT event_id, action, occurred_at, target_type, target_ref
+            FROM audit_event
+            WHERE actor_ref = %s
+            ORDER BY event_id DESC
+            LIMIT 50;
+            """,
+            (actor_ref,),
+        )
+        return {"actor_ref": actor_ref, "events": _rows_to_dicts(cur)}
 
 
 @router.post("/privacy/requests")
 def submit_privacy_request(payload: PrivacyRequestIn, user: dict = Depends(get_current_user)):
-    """DPDP Act privacy & erasure gate (Form 8 / ADR 0041)."""
     actor_ref = make_actor_ref(user["account_id"])
     with get_pg_conn() as conn, conn.cursor() as cur:
         if payload.request_type == "DATA_ERASURE":

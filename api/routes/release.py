@@ -11,18 +11,36 @@ from legacyledger.storage.vault import delete_object, encrypt_and_store
 router = APIRouter(tags=["Release & Owner Veto"])
 
 
+@router.get("/claimant/release-requests")
+def list_claimant_release_requests(user: dict = Depends(get_current_user)):
+    """Allows claimants to track certificate check outcomes and active veto countdowns."""
+    if user["role"] != "CLAIMANT":
+        raise HTTPException(status_code=403, detail="Only claimants can view their release requests")
+
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT r.request_id, r.estate_id, p.display_name AS owner_name,
+                   r.status, r.certificate_check_outcome,
+                   r.veto_started_at, r.veto_deadline_at
+            FROM release_request r
+            JOIN estate_profile e ON e.estate_id = r.estate_id
+            JOIN person p ON p.person_id = e.owner_person_id
+            WHERE r.claimant_person_id = %s
+            ORDER BY r.request_id DESC;
+            """,
+            (user["person_id"],),
+        )
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
+
+
 @router.post("/claimant/release-requests")
 async def submit_release_request(
     estate_id: int = Form(...),
     certificate: UploadFile = File(...),
     user: dict = Depends(get_current_user),
 ):
-    """
-    Claimant submits a death certificate (ADR 0032 & 0033):
-    1. Encrypts certificate to vault.
-    2. Runs readability + owner-name check.
-    3. If PASSED, starts the configured 2-min veto window & logs IN_APP / EMAIL / WHATSAPP notifications.
-    """
     if user["role"] != "CLAIMANT":
         raise HTTPException(status_code=403, detail="Only claimants can submit a release request")
 
@@ -156,7 +174,6 @@ def get_owner_release_alerts(user: dict = Depends(get_current_user)):
 
 @router.post("/owner/release-requests/{request_id}/veto")
 def veto_release_request(request_id: int, user: dict = Depends(get_current_user)):
-    """Owner exercises 'I am alive' veto strictly before veto_deadline_at (row-locked FOR UPDATE)."""
     if user["role"] != "OWNER":
         raise HTTPException(status_code=403, detail="Only owners can veto a release request")
 

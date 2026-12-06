@@ -22,6 +22,76 @@ class ConfirmExtractionIn(BaseModel):
     raw_identifier: str = Field(..., min_length=4)
 
 
+@router.get("/owner/documents")
+def list_owner_documents(user: dict = Depends(get_current_user)):
+    """Lists all owner documents with linked asset_ids and MongoDB filename metadata."""
+    if user["role"] != "OWNER":
+        raise HTTPException(status_code=403, detail="Only owners can list estate documents")
+
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT d.document_id, d.document_type, d.is_optional,
+                   COALESCE(array_agg(da.asset_id) FILTER (WHERE da.asset_id IS NOT NULL), '{}') AS asset_ids
+            FROM document d
+            LEFT JOIN document_asset da ON da.document_id = d.document_id
+            WHERE d.uploader_person_id = %s
+            GROUP BY d.document_id, d.document_type, d.is_optional
+            ORDER BY d.document_id DESC;
+            """,
+            (user["person_id"],),
+        )
+        rows = cur.fetchall()
+
+    mongo_db = get_mongo_db()
+    results = []
+    for doc_id, doc_type, is_opt, asset_ids in rows:
+        ver = mongo_db["file_versions"].find_one({"pg_document_id": doc_id}, sort=[("uploaded_at", -1)])
+        results.append(
+            {
+                "document_id": doc_id,
+                "document_type": doc_type,
+                "is_optional": is_opt,
+                "asset_ids": list(asset_ids),
+                "filename": ver.get("filename") if ver else None,
+                "version_id": ver.get("version_id") if ver else None,
+                "uploaded_at": ver.get("uploaded_at") if ver else None,
+            }
+        )
+    return results
+
+
+@router.delete("/owner/documents/{document_id}")
+def delete_owner_document(document_id: int, user: dict = Depends(get_current_user)):
+    """Deletes an owner document (fires ADR 0012 integrity trigger on document_asset cascade)."""
+    if user["role"] != "OWNER":
+        raise HTTPException(status_code=403, detail="Only owners can delete estate documents")
+
+    try:
+        with get_pg_conn() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT document_id FROM document WHERE document_id = %s AND uploader_person_id = %s;",
+                (document_id, user["person_id"]),
+            )
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="Document not found")
+
+            cur.execute("DELETE FROM document WHERE document_id = %s;", (document_id,))
+            write_audit(cur, "DOCUMENT_DELETED", make_actor_ref(user["account_id"]), "DOCUMENT", str(document_id))
+            conn.commit()
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=400, detail=str(exc).strip())
+
+    mongo_db = get_mongo_db()
+    for ver in mongo_db["file_versions"].find({"pg_document_id": document_id}):
+        if ver.get("vault_object_id"):
+            delete_object(ver["vault_object_id"])
+    mongo_db["file_versions"].delete_many({"pg_document_id": document_id})
+    mongo_db["extraction_candidates"].delete_many({"pg_document_id": document_id})
+
+    return {"status": "deleted", "document_id": document_id}
+
+
 @router.post("/owner/documents")
 async def upload_document(
     document_type: str = Form(...),
@@ -40,11 +110,9 @@ async def upload_document(
     if not raw_bytes or len(raw_bytes) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=400, detail="File must be non-empty and <= 10 MB")
 
-    # 1. Encrypt and write to local AES-256-GCM vault (ADR 0017)
     vault_meta = encrypt_and_store(raw_bytes)
     vault_object_id = vault_meta["vault_object_id"]
 
-    # 2. Insert canonical metadata into PostgreSQL (compensating vault cleanup on failure)
     linked_ids = [int(x.strip()) for x in asset_ids.split(",") if x.strip().isdigit()]
     try:
         with get_pg_conn() as conn, conn.cursor() as cur:
@@ -64,7 +132,6 @@ async def upload_document(
         delete_object(vault_object_id)
         raise HTTPException(status_code=400, detail=str(exc).strip())
 
-    # 3. Local-first extraction + MongoDB file_versions & extraction_candidates (ADR 0001)
     extraction = extract_statement_candidates(raw_bytes, filename)
     extraction_id = f"ext_{uuid.uuid4().hex[:12]}"
     version_id = f"ver_{uuid.uuid4().hex[:12]}"
@@ -110,13 +177,7 @@ def list_pending_extractions(user: dict = Depends(get_current_user)):
     if user["role"] != "OWNER":
         raise HTTPException(status_code=403, detail="Only owners can review extraction candidates")
     mongo_db = get_mongo_db()
-    docs = list(
-        mongo_db["extraction_candidates"].find(
-            {"status": "PENDING_OWNER_REVIEW"},
-            {"_id": 0},
-        )
-    )
-    return docs
+    return list(mongo_db["extraction_candidates"].find({"status": "PENDING_OWNER_REVIEW"}, {"_id": 0}))
 
 
 @router.post("/owner/extractions/{extraction_id}/confirm")
@@ -125,7 +186,6 @@ def confirm_extraction(
     payload: ConfirmExtractionIn,
     user: dict = Depends(get_current_user),
 ):
-    """Promotes owner-confirmed candidate to PostgreSQL ASSET & purges temp candidate (ADR 0041)."""
     if user["role"] != "OWNER":
         raise HTTPException(status_code=403, detail="Only owners can confirm extraction candidates")
 
@@ -162,14 +222,12 @@ def confirm_extraction(
     except psycopg.Error as exc:
         raise HTTPException(status_code=400, detail=str(exc).strip())
 
-    # Purge temporary candidate per ADR 0041
     mongo_db["extraction_candidates"].delete_one({"extraction_id": extraction_id})
     return {"status": "promoted", "asset_id": asset_id, "purged_extraction_id": extraction_id}
 
 
 @router.get("/documents/{document_id}/download")
 def download_document(document_id: int, user: dict = Depends(get_current_user)):
-    """RBAC-checked AES-256-GCM decrypt & audited download (ADR 0017, 0039)."""
     with get_pg_conn() as conn, conn.cursor() as cur:
         if user["role"] == "OWNER":
             cur.execute(
