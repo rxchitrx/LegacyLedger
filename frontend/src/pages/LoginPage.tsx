@@ -60,7 +60,7 @@ export function LoginPage() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="arjun.owner"
+              placeholder="priya.owner"
               className="input-ledger font-mono"
             />
           </div>
@@ -90,7 +90,7 @@ export function LoginPage() {
             onClick={() => setShowDemo((v) => !v)}
             className="flex items-center justify-between w-full text-xs font-mono text-[#71717A] hover:text-[#09090B]"
           >
-            <span>DEMO SEED ACCOUNTS</span>
+            <span>QUICK DEMO ACCOUNTS</span>
             {showDemo ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
 
@@ -101,28 +101,25 @@ export function LoginPage() {
                 onClick={() => quickFill("priya.owner", "owner_demo_pass")}
                 className="w-full text-left px-3 py-2 border border-[#E4E4E7] hover:border-[#09090B] flex items-center justify-between"
               >
-                <span className="font-mono font-medium">priya.owner</span>
-                <span className="font-mono text-[10px] uppercase text-[#71717A]">OWNER (ACTIVE)</span>
+                <span className="font-medium text-[#09090B]">Priya Sharma</span>
+                <span className="font-mono text-[10px] uppercase text-[#71717A]">Owner · Active Estate</span>
               </button>
               <button
                 type="button"
                 onClick={() => quickFill("arjun.owner", "owner_demo_pass")}
                 className="w-full text-left px-3 py-2 border border-[#E4E4E7] hover:border-[#09090B] flex items-center justify-between"
               >
-                <span className="font-mono font-medium">arjun.owner</span>
-                <span className="font-mono text-[10px] uppercase text-[#71717A]">OWNER (RELEASED)</span>
+                <span className="font-medium text-[#09090B]">Arjun Rao</span>
+                <span className="font-mono text-[10px] uppercase text-[#71717A]">Owner · Released</span>
               </button>
               <button
                 type="button"
                 onClick={() => quickFill("meera.claimant", "claimant_demo_pass")}
                 className="w-full text-left px-3 py-2 border border-[#E4E4E7] hover:border-[#09090B] flex items-center justify-between"
               >
-                <span className="font-mono font-medium">meera.claimant</span>
-                <span className="font-mono text-[10px] uppercase text-[#71717A]">CLAIMANT</span>
+                <span className="font-medium text-[#09090B]">Meera Rao</span>
+                <span className="font-mono text-[10px] uppercase text-[#71717A]">Claimant · 2 Claims</span>
               </button>
-              <p className="text-[11px] text-[#71717A]">
-                Click any account to auto-fill seeded credentials from <code className="font-mono">001_demo_seed.sql</code>.
-              </p>
             </div>
           )}
         </div>

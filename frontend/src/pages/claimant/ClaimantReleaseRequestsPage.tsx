@@ -8,16 +8,16 @@ import { humanLabel } from "../../utils/labels";
 import type { ClaimantEstateOption, ClaimantReleaseRequest } from "../../types";
 
 const RELEASE_STEPS = [
-  { label: "Upload Certificate", hint: "Select estate & PDF/scan" },
-  { label: "Automated Check", hint: "Name, number & date of death" },
-  { label: "2-Min Veto Window", hint: "Owner notified to verify" },
-  { label: "Assets Unlocked", hint: "Claims appear in My Claims" },
+  { label: "Upload Certificate", hint: "PDF or clear photo" },
+  { label: "Automated Check", hint: "Name, number & date" },
+  { label: "2-Min Safety Window", hint: "Owner can cancel if alive" },
+  { label: "Assets Unlocked", hint: "Appears in My Claims" },
 ];
 
 function formatRemaining(deadlineIso: string | null, nowMs: number): string {
   if (!deadlineIso) return "—";
   const diffSec = Math.floor((new Date(deadlineIso).getTime() - nowMs) / 1000);
-  if (diffSec <= 0) return "Window elapsed — awaiting worker";
+  if (diffSec <= 0) return "Finishing unlock…";
   const mins = String(Math.floor(diffSec / 60)).padStart(2, "0");
   const secs = String(diffSec % 60).padStart(2, "0");
   return `${mins}:${secs} left`;
@@ -84,7 +84,7 @@ export function ClaimantReleaseRequestsPage() {
       if (res.certificate_check_outcome === "FAILED") {
         setError(res.reason);
       } else {
-        setNotice(`Request #${res.request_id} recorded. ${res.reason}`);
+        setNotice(`Release request submitted. ${res.reason}`);
       }
       await loadAll();
     } catch (err) {
@@ -94,19 +94,33 @@ export function ClaimantReleaseRequestsPage() {
     }
   };
 
-  const eligibleEstates = estates.filter((estate) =>
-    estate.demo_release_enabled && (estate.status === "ACTIVE" ||
-      (estate.status === "PENDING_VERIFICATION" && requests.some((request) =>
-        request.estate_id === estate.estate_id && request.status === "PENDING" && !request.veto_deadline_at)))
+  const eligibleEstates = estates.filter(
+    (estate) =>
+      estate.demo_release_enabled &&
+      (estate.status === "ACTIVE" ||
+        (estate.status === "PENDING_VERIFICATION" &&
+          requests.some(
+            (request) =>
+              request.estate_id === estate.estate_id &&
+              request.status === "PENDING" &&
+              !request.veto_deadline_at
+          )))
   );
   const selectedEstateId = eligibleEstates.some((estate) => estate.estate_id === Number(estateId))
-    ? estateId : String(eligibleEstates[0]?.estate_id ?? "");
-  const isReplacement = requests.some((request) =>
-    request.estate_id === Number(selectedEstateId) && request.status === "PENDING" && (request.certificate_check_outcome === "FAILED" || !request.has_current_certificate)
+    ? estateId
+    : String(eligibleEstates[0]?.estate_id ?? "");
+  const isReplacement = requests.some(
+    (request) =>
+      request.estate_id === Number(selectedEstateId) &&
+      request.status === "PENDING" &&
+      (request.certificate_check_outcome === "FAILED" || !request.has_current_certificate)
   );
-  const isDemoRetry = requests.some((request) =>
-    request.estate_id === Number(selectedEstateId) && request.status === "PENDING"
-      && request.certificate_check_outcome === "PASSED" && !request.veto_deadline_at
+  const isDemoRetry = requests.some(
+    (request) =>
+      request.estate_id === Number(selectedEstateId) &&
+      request.status === "PENDING" &&
+      request.certificate_check_outcome === "PASSED" &&
+      !request.veto_deadline_at
   );
   const latest = requests[0];
   const { step, failed } = getLatestStep(latest);
@@ -115,11 +129,11 @@ export function ClaimantReleaseRequestsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          ESTATE RELEASE REQUEST
+          ESTATE RELEASE
         </div>
         <h1 className="text-2xl font-semibold tracking-tight mt-1">File Release Request</h1>
         <p className="mt-1 text-xs text-[#71717A]">
-          Upload a clear copy showing the deceased person’s name, certificate or registration number, and date of death. For a synthetic demo estate, a passing certificate starts the owner’s veto window.
+          Upload a death certificate showing the owner’s name, registration number, and date of death. Once verified, a 2-minute safety window starts before assets unlock.
         </p>
       </div>
 
@@ -141,7 +155,7 @@ export function ClaimantReleaseRequestsPage() {
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              Select Estate
+              Estate
             </label>
             {eligibleEstates.length > 0 ? (
               <select
@@ -152,28 +166,30 @@ export function ClaimantReleaseRequestsPage() {
               >
                 {eligibleEstates.map((est) => (
                   <option key={est.estate_id} value={est.estate_id}>
-                    {est.owner_name} — Estate #{est.estate_id} ({humanLabel(est.status)})
+                    {est.owner_name} ({humanLabel(est.status)})
                   </option>
                 ))}
               </select>
             ) : estates.length > 0 ? (
               <div className="border border-[#E4E4E7] bg-[#F8F8F9] p-3 text-xs text-[#52525B] space-y-1">
-                <div className="font-medium text-[#09090B]">No assigned estate is currently open for a new release request:</div>
+                <div className="font-medium text-[#09090B]">
+                  No assigned estate is open for a new request:
+                </div>
                 {estates.map((est) => (
                   <div key={est.estate_id}>
                     {est.owner_name} — {humanLabel(est.status)}
-                    {!est.demo_release_enabled ? " (demo auto-release disabled)" : ""}
+                    {!est.demo_release_enabled ? " (not eligible for online release)" : ""}
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-[#52525B]">No assigned demo estate is available for release.</p>
+              <p className="text-xs text-[#52525B]">No estate is currently assigned to you.</p>
             )}
           </div>
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              Death certificate (PDF, PNG, or JPEG)
+              Death Certificate (PDF, PNG, or JPEG)
             </label>
             <input
               type="file"
@@ -190,13 +206,19 @@ export function ClaimantReleaseRequestsPage() {
             className="btn-primary w-full"
           >
             <Upload className="h-3.5 w-3.5" />
-            {submitting ? "Checking certificate…" : isDemoRetry ? "Start demo veto window" : isReplacement ? "Replace certificate" : "Submit release request"}
+            {submitting
+              ? "Checking certificate…"
+              : isDemoRetry
+              ? "Start verification window"
+              : isReplacement
+              ? "Upload replacement certificate"
+              : "Submit release request"}
           </button>
         </form>
 
         <div className="card-ledger lg:col-span-2 overflow-hidden">
           <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-xs uppercase tracking-wider font-semibold">
-            Submitted Release Requests ({requests.length})
+            Submitted Requests ({requests.length})
           </div>
 
           {loading ? (
@@ -212,32 +234,34 @@ export function ClaimantReleaseRequestsPage() {
                   <tr className="border-b border-[#E4E4E7] font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
                     <th className="py-2.5 px-4">Estate Owner</th>
                     <th className="py-2.5 px-4">Certificate Check</th>
-                    <th className="py-2.5 px-4">Request Status</th>
-                    <th className="py-2.5 px-4">Veto Window</th>
+                    <th className="py-2.5 px-4">Status</th>
+                    <th className="py-2.5 px-4">Safety Window</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E4E4E7] text-xs">
                   {requests.map((r) => (
                     <tr key={r.request_id} className="hover:bg-[#F8F8F9]">
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-[#09090B]">{r.owner_name}</div>
-                        <div className="font-mono text-[10px] text-[#71717A]">
-                          Request #{r.request_id} · Estate #{r.estate_id}
-                        </div>
+                      <td className="py-3 px-4 font-medium text-[#09090B]">
+                        {r.owner_name}
                       </td>
                       <td className="py-3 px-4">
                         <StatusBadge status={r.certificate_check_outcome} />
                         {r.status === "PENDING" && r.certificate_check_outcome === "FAILED" && (
-                          <p className="mt-1 text-[#52525B]">{r.check_reason || "Upload a corrected certificate."}</p>
+                          <p className="mt-1 text-[#52525B]">
+                            {r.check_reason || "Upload a clearer copy."}
+                          </p>
                         )}
                       </td>
                       <td className="py-3 px-4">
-                        <StatusBadge status={humanLabel(r.status)} />
+                        <StatusBadge status={r.status} />
                       </td>
                       <td className="py-3 px-4 font-mono tabular-nums text-[#52525B]">
                         {r.status === "PENDING"
-                          ? r.veto_deadline_at ? formatRemaining(r.veto_deadline_at, nowMs)
-                            : r.certificate_check_outcome === "PASSED" ? "Demo window hasn’t started" : "Certificate needs correction"
+                          ? r.veto_deadline_at
+                            ? formatRemaining(r.veto_deadline_at, nowMs)
+                            : r.certificate_check_outcome === "PASSED"
+                            ? "Window not started"
+                            : "Needs new certificate"
                           : r.veto_deadline_at
                           ? new Date(r.veto_deadline_at).toLocaleString()
                           : "—"}

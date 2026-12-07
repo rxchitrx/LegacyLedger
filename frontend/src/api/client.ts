@@ -235,7 +235,13 @@ export const api = {
 
   // Guidance Q&A
   getQASources: () => request<QASource[]>("/qa/sources"),
-  askQA: (payload: { question: string; asset_class?: string; top_k?: number }) =>
+  askQA: (payload: {
+    question: string;
+    asset_class?: string;
+    top_k?: number;
+    history?: { role: "user" | "assistant"; content: string }[];
+    use_web_search?: boolean;
+  }) =>
     request<QAResponse>("/qa/ask", {
       method: "POST",
       body: JSON.stringify(payload),

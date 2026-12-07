@@ -66,6 +66,7 @@ def get_my_claimant_assets(user: dict = Depends(get_current_user)):
             """
             SELECT v.claimant_name, v.asset_id, v.asset_type, v.account_mask,
                    v.institution_name, v.workflow_id, v.workflow_status, v.access_mode,
+                   pr.claim_route,
                    (SELECT COUNT(*) FROM checklist_item ci
                     WHERE ci.workflow_id = v.workflow_id AND ci.status IN ('COMPLETED', 'WAIVED')) AS resolved_items,
                    (SELECT COUNT(*) FROM checklist_item ci
@@ -73,8 +74,17 @@ def get_my_claimant_assets(user: dict = Depends(get_current_user)):
                    (SELECT rr.title FROM checklist_item ci
                     JOIN rule_requirement rr ON rr.requirement_id = ci.requirement_id
                     WHERE ci.workflow_id = v.workflow_id AND ci.status = 'PENDING'
-                    ORDER BY rr.required DESC, ci.item_id LIMIT 1) AS next_step_title
+                    ORDER BY rr.required DESC, ci.item_id LIMIT 1) AS next_step_title,
+                   COALESCE((
+                    SELECT array_agg(rr.title ORDER BY rr.required DESC, ci.item_id)
+                    FROM checklist_item ci
+                    JOIN rule_requirement rr ON rr.requirement_id = ci.requirement_id
+                    WHERE ci.workflow_id = v.workflow_id AND ci.status = 'PENDING'
+                   ), '{}') AS pending_steps,
+                   (SELECT COUNT(*) FROM document_asset da WHERE da.asset_id = v.asset_id) AS linked_doc_count
             FROM v_authorized_claimant_assets v
+            JOIN workflow w ON w.workflow_id = v.workflow_id
+            JOIN process_rule pr ON pr.rule_id = w.rule_id
             WHERE v.claimant_person_id = %s
             ORDER BY v.asset_id;
             """,

@@ -464,13 +464,13 @@ export function OwnerEstatePage() {
                     )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-xs text-[#71717A]">#{asset.asset_id}</span>
                         <span className="font-semibold text-sm text-[#09090B]">
                           {asset.institution_name}
                         </span>
                         <span className="font-mono text-[11px] px-2 py-0.5 bg-[#F4F4F5] text-[#52525B]">
                           {humanLabel(asset.asset_type)}
                         </span>
+                        <StatusBadge status={isAssetReady(asset) ? "READY" : "INCOMPLETE_DOCUMENTATION"} />
                       </div>
                       <div className="mt-0.5 font-mono text-xs text-[#71717A] tabular-nums">
                         {asset.account_mask}
@@ -625,10 +625,10 @@ export function OwnerEstatePage() {
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
                               <h3 className="text-sm font-semibold text-[#09090B]">
-                                Registered Bank / Institution Nominees
+                                Registered Nominees
                               </h3>
                               <p className="text-xs text-[#71717A] mt-0.5">
-                                Who is officially nominated on this account. Total allocation is capped at 100% by PostgreSQL.
+                                Who is nominated with your bank or institution. Total share cannot exceed 100%.
                               </p>
                             </div>
                             {!isFrozen && (
@@ -753,7 +753,7 @@ export function OwnerEstatePage() {
                                     checked={isMinor}
                                     onChange={(e) => setIsMinor(e.target.checked)}
                                   />
-                                  Nominee is a minor (&lt; 18) — requires an adult appointee (ADR 0016)
+                                  Nominee is under 18 (requires an adult appointee)
                                 </label>
 
                                 {isMinor && (
@@ -817,7 +817,7 @@ export function OwnerEstatePage() {
                                 Post-Release Claimant Access
                               </h3>
                               <p className="text-xs text-[#71717A] mt-0.5">
-                                Who LegacyLedger will unlock this asset for after estate release, and via which legal claim route.
+                                Controls who can view this account after release — usually the same person as your nominee.
                               </p>
                             </div>
                             {!isFrozen && (
@@ -827,14 +827,14 @@ export function OwnerEstatePage() {
                                 className="btn-secondary text-xs py-1.5"
                               >
                                 <Plus className="h-3.5 w-3.5" />
-                                {showAddForm ? "Cancel" : "Designate Claimant"}
+                                {showAddForm ? "Cancel" : "Add Claimant"}
                               </button>
                             )}
                           </div>
 
                           {assetDesignations.length === 0 ? (
                             <div className="bg-white border border-dashed border-[#D4D4D8] p-4 text-xs text-[#71717A]">
-                              No claimant designated yet. Unassigned assets are safely marked <strong>DEFERRED</strong> at release.
+                              No claimant added yet. Unassigned accounts stay locked at release.
                             </div>
                           ) : (
                             <ul className="bg-white border border-[#E4E4E7] divide-y divide-[#E4E4E7]">

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, CheckSquare, Download, Lock, Square } from "lucide-react";
+import { ArrowLeft, CheckSquare, Download, ExternalLink, Lock, Square } from "lucide-react";
 import { api, downloadDocument } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -9,10 +9,10 @@ import { humanLabel } from "../../utils/labels";
 import type { ChecklistItem, WorkflowDetail } from "../../types";
 
 const WORKFLOW_STEPS = [
-  { label: "Asset Unlocked", hint: "Released to claimant" },
-  { label: "Complete Checklist", hint: "Gather required docs" },
-  { label: "Submitted to Institution", hint: "Filed with institution" },
-  { label: "Settled", hint: "Institution settled the claim" },
+  { label: "Unlocked", hint: "Released to you" },
+  { label: "Checklist", hint: "Gather forms & docs" },
+  { label: "Submitted", hint: "Filed at branch / portal" },
+  { label: "Settled", hint: "Funds or units transferred" },
 ];
 
 function getWorkflowStep(status: string): number {
@@ -26,9 +26,36 @@ const TRANSITION_LABELS: Record<string, string> = {
   IN_PROGRESS: "Start claim",
   SUBMITTED_TO_INSTITUTION: "Mark as submitted",
   SETTLED: "Mark as settled",
-  DISPUTED: "Record a dispute",
+  DISPUTED: "Pause — bank or family issue",
   RESUMED: "Resume claim",
-  WITHDRAWN: "Withdraw tracking",
+  WITHDRAWN: "Close claim",
+};
+
+const OFFICIAL_FORMS: Record<string, { label: string; url: string }> = {
+  BANK_ACCOUNT: {
+    label: "Claim Form (PDF)",
+    url: "https://www.hdfc.bank.in/tamil/content/dam/hdfcbankpws/in/en/personal-banking/discover-products/nri-banking/forms-centre/nominee-based-deceased-claim-settlement.pdf",
+  },
+  FIXED_DEPOSIT: {
+    label: "Claim Form (PDF)",
+    url: "https://www.hdfc.bank.in/tamil/content/dam/hdfcbankpws/in/en/personal-banking/discover-products/nri-banking/forms-centre/nominee-based-deceased-claim-settlement.pdf",
+  },
+  INSURANCE: {
+    label: "Claim Form A (PDF)",
+    url: "https://www.licindia.in/documents/d/guest/3783",
+  },
+  MUTUAL_FUND: {
+    label: "AMFI Form-3 (PDF)",
+    url: "https://www.amfiindia.com/uploads/FORM_3_Transmission_Request_Form_R_e7d0c07fb9.pdf",
+  },
+  DEMAT_EQUITY: {
+    label: "SEBI Framework (PDF)",
+    url: "https://www.sebi.gov.in/sebi_data/attachdocs/mar-2026/1773316942480.pdf",
+  },
+  PPF_EPF: {
+    label: "PPF Form-11 (PDF)",
+    url: "https://www.nsiindia.gov.in/writereaddata/FileUploads/FORM%2011.pdf",
+  },
 };
 
 export function ClaimantWorkflowPage() {
@@ -52,9 +79,11 @@ export function ClaimantWorkflowPage() {
     try {
       const res = await api.getWorkflowDetail(numericId);
       setDetail(res);
-      setSelectedStatus((current) => res.allowed_transitions.includes(current) ? current : res.allowed_transitions[0] ?? "");
+      setSelectedStatus((current) =>
+        res.allowed_transitions.includes(current) ? current : res.allowed_transitions[0] ?? ""
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load workflow");
+      setError(err instanceof Error ? err.message : "Failed to load claim");
     } finally {
       setLoading(false);
     }
@@ -85,10 +114,10 @@ export function ClaimantWorkflowPage() {
     try {
       await api.updateWorkflowStatus(numericId, selectedStatus, statusNote.trim() || undefined);
       setStatusNote("");
-      setNotice("Claim progress updated.");
+      setNotice("Claim stage updated.");
       await loadWorkflow();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update workflow status");
+      setError(err instanceof Error ? err.message : "Failed to update claim stage");
     } finally {
       setUpdatingStatus(false);
     }
@@ -102,10 +131,10 @@ export function ClaimantWorkflowPage() {
     try {
       await api.appendCorrection(numericId, proposedNote.trim());
       setProposedNote("");
-      setNotice("Appended unverified correction note to workflow record.");
+      setNotice("Saved note to this claim.");
       await loadWorkflow();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to append correction");
+      setError(err instanceof Error ? err.message : "Failed to save note");
     } finally {
       setSubmittingNote(false);
     }
@@ -121,8 +150,10 @@ export function ClaimantWorkflowPage() {
   };
 
   if (loading) {
-    return <div className="font-mono text-xs text-[#71717A]">LOADING WORKFLOW #{workflowId}...</div>;
+    return <div className="font-mono text-xs text-[#71717A]">LOADING CLAIM...</div>;
   }
+
+  const officialForm = detail ? OFFICIAL_FORMS[detail.asset_type] : undefined;
 
   return (
     <div>
@@ -131,7 +162,7 @@ export function ClaimantWorkflowPage() {
         className="inline-flex items-center gap-1.5 font-mono text-xs text-[#71717A] hover:text-[#09090B] mb-4"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
-        BACK TO ASSIGNED CLAIMS
+        BACK TO MY CLAIMS
       </Link>
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -144,7 +175,7 @@ export function ClaimantWorkflowPage() {
 
       {!detail ? (
         <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
-          Workflow unavailable or access denied.
+          Claim unavailable or access denied.
         </div>
       ) : (
         <>
@@ -157,79 +188,141 @@ export function ClaimantWorkflowPage() {
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E4E4E7] pb-4 mb-6">
             <div>
               <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-                CLAIM WORKFLOW #{detail.workflow_id} · RULE {detail.rule_version}
+                CLAIM CHECKLIST
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-3">
                 <h1 className="text-2xl font-semibold tracking-tight">
                   {detail.institution_name} — {humanLabel(detail.asset_type)}
                 </h1>
-                <StatusBadge status={humanLabel(detail.status)} />
+                <StatusBadge status={detail.status} />
               </div>
               <div className="mt-1 font-mono text-xs text-[#71717A] tabular-nums">
-                ASSET #{detail.asset_id} · {detail.account_mask}{detail.claim_route && ` · ${humanLabel(detail.claim_route)}`}
+                {detail.account_mask}
+                {detail.claim_route && ` · ${humanLabel(detail.claim_route)}`}
               </div>
             </div>
 
+            {officialForm && (
+              <a
+                href={officialForm.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary text-xs"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {officialForm.label}
+              </a>
+            )}
           </div>
 
           <section className="card-ledger p-4 mb-6 space-y-3 text-sm">
             {detail.status === "SUBMITTED_TO_INSTITUTION" ? (
-              <p><strong>Waiting on {detail.institution_name}.</strong> Update the claim once the institution responds.</p>
+              <p>
+                <strong>Waiting on {detail.institution_name}.</strong> Once they transfer the funds or units, mark this claim as settled below.
+              </p>
             ) : detail.status === "DISPUTED" ? (
-              <p><strong>Dispute recorded.</strong> Resume when the issue is resolved. {detail.dispute_note}</p>
+              <p>
+                <strong>Claim paused.</strong>{" "}
+                {detail.dispute_note && <span>Reason: {detail.dispute_note}. </span>}
+                Resume below whenever the issue is resolved.
+              </p>
             ) : detail.status === "LAPSED" ? (
-              <p><strong>Tracking closed.</strong> {detail.lapse_reason}</p>
+              <p>
+                <strong>Claim closed.</strong> {detail.lapse_reason}
+              </p>
             ) : detail.allowed_transitions.length === 0 ? (
-              <p>This claim is available as read-only history.</p>
+              <p>This claim is complete and kept as read-only history.</p>
             ) : detail.next_item ? (
-              <div>
-                <p><strong>Next:</strong> {detail.next_item.title}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p>
+                  <strong>Next step:</strong> {detail.next_item.title}
+                </p>
                 {detail.next_item.source_url && (
-                  <a href={detail.next_item.source_url} target="_blank" rel="noopener noreferrer"
-                    className="mt-1 inline-block underline">Open official instructions</a>
+                  <a
+                    href={detail.next_item.source_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs underline text-[#52525B] hover:text-[#09090B]"
+                  >
+                    Official circular
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
                 )}
               </div>
             ) : (
-              <p>Required checklist complete. Submit the claim to {detail.institution_name} and record it here.</p>
+              <p>
+                All required items are ready. Submit your packet to <strong>{detail.institution_name}</strong> and update the stage below.
+              </p>
             )}
-            {detail.resolution_note && <p className="text-[#52525B]">Last resolution: {detail.resolution_note}</p>}
+
+            {detail.resolution_note && (
+              <p className="text-xs text-[#52525B]">Last resolution: {detail.resolution_note}</p>
+            )}
+
             {detail.allowed_transitions.length > 0 && (
-              <form onSubmit={handleStatusUpdate} className="flex flex-wrap items-end gap-2">
-                <label className="text-xs text-[#52525B]">
-                  Update claim status
-                  <select value={selectedStatus} onChange={(e) => {
-                    setSelectedStatus(e.target.value);
-                    setStatusNote("");
-                  }} className="input-ledger mt-1">
-                    {detail.allowed_transitions.map((status) => (
-                      <option key={status} value={status}>{TRANSITION_LABELS[status]}</option>
-                    ))}
-                  </select>
-                </label>
-                {(selectedStatus === "DISPUTED" || selectedStatus === "RESUMED") && (
+              <div className="space-y-2 pt-1">
+                <form onSubmit={handleStatusUpdate} className="flex flex-wrap items-end gap-2">
                   <label className="text-xs text-[#52525B]">
-                    {selectedStatus === "DISPUTED" ? "What is blocking the claim?" : "How was the dispute resolved?"}
-                    <input required minLength={3} maxLength={500} value={statusNote}
-                      onChange={(e) => setStatusNote(e.target.value)} className="input-ledger mt-1" />
+                    Update stage
+                    <select
+                      value={selectedStatus}
+                      onChange={(e) => {
+                        setSelectedStatus(e.target.value);
+                        setStatusNote("");
+                      }}
+                      className="input-ledger mt-1 text-xs"
+                    >
+                      {detail.allowed_transitions.map((status) => (
+                        <option key={status} value={status}>
+                          {TRANSITION_LABELS[status] || humanLabel(status)}
+                        </option>
+                      ))}
+                    </select>
                   </label>
+                  {(selectedStatus === "DISPUTED" || selectedStatus === "RESUMED") && (
+                    <label className="text-xs text-[#52525B] flex-1 min-w-[220px]">
+                      {selectedStatus === "DISPUTED"
+                        ? "What is blocking the claim?"
+                        : "How was the issue resolved?"}
+                      <input
+                        required
+                        minLength={3}
+                        maxLength={500}
+                        value={statusNote}
+                        onChange={(e) => setStatusNote(e.target.value)}
+                        placeholder={
+                          selectedStatus === "DISPUTED"
+                            ? "e.g., Bank requested a witness signature"
+                            : "e.g., Submitted updated form"
+                        }
+                        className="input-ledger mt-1 text-xs"
+                      />
+                    </label>
+                  )}
+                  <button type="submit" disabled={updatingStatus} className="btn-primary text-xs">
+                    {updatingStatus ? "Saving…" : "Update"}
+                  </button>
+                </form>
+
+                {selectedStatus === "DISPUTED" && (
+                  <p className="text-[11px] text-[#71717A]">
+                    Pauses this claim and records what is blocking it (for example, a bank rejection or family objection). You can resume anytime.
+                  </p>
                 )}
-                <button type="submit" disabled={updatingStatus} className="btn-primary">
-                  {updatingStatus ? "Saving…" : "Save status"}
-                </button>
-              </form>
+              </div>
             )}
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Deterministic Checklist */}
+            {/* Claim Checklist */}
             <div className="card-ledger lg:col-span-2 overflow-hidden">
               <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] flex items-center justify-between">
                 <span className="font-mono text-xs uppercase tracking-wider font-semibold">
-                  Deterministic Claim Checklist ({detail.rule_version})
+                  Claim Checklist
                 </span>
                 <span className="font-mono text-[11px] text-[#71717A]">
                   {detail.checklist.filter((c) => c.status === "COMPLETED" || c.status === "WAIVED").length}/
-                  {detail.checklist.length} RESOLVED
+                  {detail.checklist.length} done
                 </span>
               </div>
 
@@ -254,7 +347,7 @@ export function ClaimantWorkflowPage() {
                             className="mt-0.5 text-[#09090B] disabled:opacity-40 disabled:cursor-not-allowed"
                             title={
                               isWaived
-                                ? "Waived by ProcessRule (system-only)"
+                                ? "Automatically skipped for your claim route"
                                 : !detail.can_edit_checklist
                                 ? `Checklist is locked while claim is ${humanLabel(detail.status)}`
                                 : "Toggle completion"
@@ -277,19 +370,28 @@ export function ClaimantWorkflowPage() {
                             >
                               {item.title}
                             </div>
-                            {item.description && (
-                              <p className="mt-0.5 text-xs text-[#52525B] leading-relaxed">
-                                {item.description}
+                            {isWaived ? (
+                              <p className="mt-0.5 text-xs text-[#71717A]">
+                                Not needed for your claim route — automatically skipped.
                               </p>
+                            ) : (
+                              item.description && (
+                                <p className="mt-0.5 text-xs text-[#52525B] leading-relaxed">
+                                  {item.description}
+                                </p>
+                              )
                             )}
                             {item.source_url && (
-                              <a href={item.source_url} target="_blank" rel="noopener noreferrer"
-                                className="mt-1 inline-block text-xs underline">Official source</a>
+                              <a
+                                href={item.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-1 inline-flex items-center gap-1 text-xs underline text-[#52525B] hover:text-[#09090B]"
+                              >
+                                Official circular
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
                             )}
-                            <div className="mt-1.5 flex items-center gap-2 font-mono text-[10px] text-[#71717A]">
-                              <span>{item.required ? "REQUIRED" : "OPTIONAL"}</span>
-                              {item.waiver && <span>· WAIVER ELIGIBLE</span>}
-                            </div>
                           </div>
                         </div>
 
@@ -301,7 +403,7 @@ export function ClaimantWorkflowPage() {
               )}
             </div>
 
-            {/* Right column: Documents + Corrections */}
+            {/* Right column: Documents + Branch Notes + Activity */}
             <div className="space-y-6">
               <div className="card-ledger overflow-hidden">
                 <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-xs uppercase tracking-wider font-semibold">
@@ -309,7 +411,7 @@ export function ClaimantWorkflowPage() {
                 </div>
                 {detail.documents.length === 0 ? (
                   <div className="p-4 text-xs text-[#71717A]">
-                    No documents linked to this asset.
+                    No documents linked to this account.
                   </div>
                 ) : (
                   <ul className="divide-y divide-[#E4E4E7]">
@@ -328,6 +430,7 @@ export function ClaimantWorkflowPage() {
                           type="button"
                           onClick={() => handleDownload(doc.document_id, doc.filename)}
                           className="btn-secondary py-1 px-2.5 shrink-0"
+                          title="Download document"
                         >
                           <Download className="h-3.5 w-3.5" />
                         </button>
@@ -337,50 +440,46 @@ export function ClaimantWorkflowPage() {
                 )}
               </div>
 
-              <div className="card-ledger p-4 space-y-4">
+              <div className="card-ledger p-4 space-y-3">
                 <div>
                   <div className="font-mono text-xs uppercase tracking-wider font-semibold">
-                    Corrections (Append-Only)
+                    Branch Notes &amp; Discrepancies
                   </div>
                   <p className="mt-1 text-[11px] text-[#71717A]">
-                    Submitted notes are marked unverified and never overwrite the owner's frozen ledger.
+                    Log bank visit updates or wrong account details. The owner's original record stays unchanged.
                   </p>
                 </div>
 
                 {detail.corrections.length > 0 && (
                   <ul className="divide-y divide-[#E4E4E7] border-t border-b border-[#E4E4E7]">
                     {detail.corrections.map((c) => (
-                      <li key={c.correction_id} className="py-2.5 space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono text-[10px] text-[#71717A]">
-                            NOTE #{c.correction_id}
-                          </span>
-                          {c.unverified && <StatusBadge status="UNVERIFIED" />}
-                        </div>
+                      <li key={c.correction_id} className="py-2.5">
                         <p className="text-xs text-[#09090B] leading-relaxed">{c.proposed_note}</p>
                       </li>
                     ))}
                   </ul>
                 )}
 
-                {detail.allowed_transitions.length > 0 && <form onSubmit={handleAppendCorrection} className="space-y-2.5">
-                  <textarea
-                    required
-                    minLength={3}
-                    rows={3}
-                    value={proposedNote}
-                    onChange={(e) => setProposedNote(e.target.value)}
-                    placeholder="Report discrepancy (e.g., branch code changed)..."
-                    className="input-ledger text-xs"
-                  />
-                  <button
-                    type="submit"
-                    disabled={submittingNote}
-                    className="btn-secondary w-full"
-                  >
-                    {submittingNote ? "APPENDING..." : "APPEND CORRECTION"}
-                  </button>
-                </form>}
+                {detail.allowed_transitions.length > 0 && (
+                  <form onSubmit={handleAppendCorrection} className="space-y-2.5">
+                    <textarea
+                      required
+                      minLength={3}
+                      rows={3}
+                      value={proposedNote}
+                      onChange={(e) => setProposedNote(e.target.value)}
+                      placeholder="e.g., Branch moved to Indiranagar, or folio number mismatch..."
+                      className="input-ledger text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submittingNote}
+                      className="btn-secondary w-full text-xs"
+                    >
+                      {submittingNote ? "Saving…" : "Save Note"}
+                    </button>
+                  </form>
+                )}
               </div>
 
               {detail.recent_activity && detail.recent_activity.length > 0 && (

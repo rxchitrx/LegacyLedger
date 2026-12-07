@@ -1,7 +1,6 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Bell,
-  BookOpen,
   ClipboardList,
   FileText,
   FolderLock,
@@ -10,6 +9,7 @@ import {
   Shield,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { GuidanceChatDrawer } from "./GuidanceChatDrawer";
 import { VetoBanner } from "./VetoBanner";
 
 const OWNER_NAV = [
@@ -22,7 +22,6 @@ const OWNER_NAV = [
 const CLAIMANT_NAV = [
   { to: "/claimant/assets", label: "My Claims", icon: ClipboardList },
   { to: "/claimant/release-requests", label: "File Release Request", icon: FileText },
-  { to: "/claimant/guidance", label: "Rules & Q&A", icon: BookOpen },
   { to: "/claimant/privacy", label: "Privacy & Activity", icon: Shield },
 ];
 
@@ -93,6 +92,8 @@ export function Layout() {
           </div>
         </main>
       </div>
+
+      <GuidanceChatDrawer />
     </div>
   );
 }

@@ -156,9 +156,12 @@ export interface ClaimantAssetRow {
   workflow_id: number;
   workflow_status: string;
   access_mode: string;
+  claim_route?: string | null;
   resolved_items?: number;
   total_items?: number;
   next_step_title?: string | null;
+  pending_steps?: string[];
+  linked_doc_count?: number;
 }
 
 export interface ChecklistItem {
@@ -254,9 +257,17 @@ export interface QACitation {
   similarity: number;
 }
 
+export interface QAWebSource {
+  title: string;
+  url: string;
+  media?: string;
+}
+
 export interface QAResponse {
   question?: string;
   answer_summary: string;
   note?: string;
+  mode?: "llm_grounded" | "pgvector_only";
   citations: QACitation[];
+  web_sources?: QAWebSource[];
 }

@@ -4,6 +4,7 @@ import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
+import { humanLabel } from "../../utils/labels";
 import type { ReleaseSummaryResponse } from "../../types";
 
 export function ReleaseSummaryPage() {
@@ -25,9 +26,9 @@ export function ReleaseSummaryPage() {
       <div className="flex items-end justify-between border-b border-[#E4E4E7] pb-4 mb-6">
         <div>
           <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-            {data?.scope || "RELEASE LEDGER"}
+            RELEASE SUMMARY
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight mt-1">Release Summary</h1>
+          <h1 className="text-2xl font-semibold tracking-tight mt-1">Released Assets</h1>
         </div>
       </div>
 
@@ -37,7 +38,7 @@ export function ReleaseSummaryPage() {
         <div className="font-mono text-xs text-[#71717A]">LOADING RELEASE SUMMARY...</div>
       ) : !data || data.items.length === 0 ? (
         <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
-          No release records available in your authorized scope.
+          No release records available yet.
         </div>
       ) : (
         <div className="card-ledger overflow-x-auto">
@@ -48,15 +49,14 @@ export function ReleaseSummaryPage() {
                 <th className="py-3 px-4">Institution</th>
                 <th className="py-3 px-4">Account Mask</th>
                 <th className="py-3 px-4">Release Outcome</th>
-                <th className="py-3 px-4">Workflow</th>
+                <th className="py-3 px-4">Claim Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E4E4E7] text-sm">
               {data.items.map((item) => (
                 <tr key={`${item.asset_id}-${item.workflow_id ?? "none"}`} className="hover:bg-[#F8F8F9]">
                   <td className="py-3 px-4 font-medium">
-                    <span className="font-mono text-xs text-[#71717A] mr-2">#{item.asset_id}</span>
-                    {item.asset_type}
+                    {humanLabel(item.asset_type)}
                   </td>
                   <td className="py-3 px-4 text-[#52525B]">{item.institution_name}</td>
                   <td className="py-3 px-4 font-mono text-xs tabular-nums">{item.account_mask}</td>
@@ -73,7 +73,7 @@ export function ReleaseSummaryPage() {
                             to={`/claimant/workflows/${item.workflow_id}`}
                             className="font-mono text-xs underline hover:text-[#52525B]"
                           >
-                            Open #{item.workflow_id}
+                            Open Claim
                           </Link>
                         )}
                       </div>

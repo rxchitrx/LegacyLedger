@@ -110,11 +110,11 @@ export function OwnerAlertsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          LIVE-OWNER SAFEGUARD &amp; RELEASE STATUS
+          ESTATE SAFETY &amp; RELEASE
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Estate Release &amp; Veto</h1>
+        <h1 className="text-2xl font-semibold tracking-tight mt-1">Estate Release</h1>
         <p className="mt-1 text-xs text-[#71717A]">
-          If a claimant submits a death certificate for your estate, you have a 2-minute veto window to cancel it before your assets unlock.
+          If someone submits a death certificate for your estate, you’ll be alerted here with a 2-minute window to block it.
         </p>
       </div>
 
@@ -171,8 +171,10 @@ export function OwnerAlertsPage() {
                           <span className="font-semibold text-sm">
                             Filed by {alert.claimant_name}
                           </span>
-                          <StatusBadge status={humanLabel(alert.status)} />
-                          <StatusBadge status={`Check: ${alert.certificate_check_outcome}`} />
+                          <StatusBadge status={alert.status} />
+                          <span className="font-mono text-[11px] text-[#52525B]">
+                            Certificate: {humanLabel(alert.certificate_check_outcome)}
+                          </span>
                         </div>
 
                         {canVeto && (
@@ -191,29 +193,25 @@ export function OwnerAlertsPage() {
                       <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                         <div className="space-y-2">
                           <div className="flex justify-between border-b border-[#E4E4E7] pb-1.5">
-                            <span className="text-[#71717A]">Request Reference</span>
-                            <span className="font-mono">#{alert.request_id} (Estate #{alert.estate_id})</span>
-                          </div>
-                          <div className="flex justify-between border-b border-[#E4E4E7] pb-1.5">
-                            <span className="text-[#71717A]">Veto Window Started</span>
+                            <span className="text-[#71717A]">Safety Window Started</span>
                             <span className="font-mono tabular-nums">
                               {alert.veto_started_at ? new Date(alert.veto_started_at).toLocaleString() : "—"}
                             </span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-[#71717A]">Veto Deadline</span>
+                            <span className="text-[#71717A]">Safety Window Ends</span>
                             <span className="font-mono tabular-nums">
                               {alert.status === "CANCELLED_BY_VETO" ? "Closed by veto"
                                 : alert.veto_deadline_at ? new Date(alert.veto_deadline_at).toLocaleString()
                                 : alert.status === "PENDING" && alert.certificate_check_outcome === "PASSED"
-                                ? "Veto window hasn’t started" : "—"}
+                                ? "Not started yet" : "—"}
                             </span>
                           </div>
                         </div>
 
                         <div>
                           <div className="font-mono text-[10px] uppercase tracking-wider text-[#52525B] mb-2">
-                            Owner Alert Dispatch Log
+                            Alerts Sent
                           </div>
                           {alert.notifications.length === 0 ? (
                             <p className="text-[#71717A]">No alerts sent.</p>
@@ -221,7 +219,7 @@ export function OwnerAlertsPage() {
                             <div className="border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
                               {alert.notifications.map((n) => (
                                 <div key={n.notification_id} className="px-3 py-2 flex items-center justify-between">
-                                  <span className="font-mono font-medium">{n.channel}</span>
+                                  <span className="font-medium text-[#09090B]">{humanLabel(n.channel)}</span>
                                   <StatusBadge status={n.status} />
                                 </div>
                               ))}

@@ -144,8 +144,8 @@ export function OwnerDocumentsPage() {
       setSelectedAssetIds([]);
       setNotice(
         res.extraction_id
-          ? `Encrypted and saved document #${res.document_id}. Review the extracted fields below.`
-          : `Encrypted and saved supporting document #${res.document_id}.`
+          ? "Document uploaded and encrypted. Review the detected account details below."
+          : "Supporting document uploaded and encrypted."
       );
       await loadData();
     } catch (err) {
@@ -168,7 +168,7 @@ export function OwnerDocumentsPage() {
         asset_type: draft.asset_type,
         raw_identifier: draft.raw_identifier.trim(),
       });
-      setNotice("Saved to your official estate in PostgreSQL and cleared the temporary OCR draft.");
+      setNotice("Asset saved to your estate.");
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Confirmation failed");
@@ -203,11 +203,11 @@ export function OwnerDocumentsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          ENCRYPTED VAULT &amp; STATEMENT IMPORT
+          ENCRYPTED VAULT
         </div>
         <h1 className="text-2xl font-semibold tracking-tight mt-1">Documents &amp; Imports</h1>
         <p className="mt-1 text-xs text-[#71717A]">
-          Upload bank or mutual-fund statements here. Files are encrypted with AES-256-GCM, and OCR drafts appear right below for your approval before saving to your estate.
+          Upload bank, mutual-fund, or policy documents. Files are encrypted automatically, and detected account details appear below for confirmation.
         </p>
       </div>
 
@@ -228,10 +228,10 @@ export function OwnerDocumentsPage() {
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-[#09090B]">
-                Pending Statement Imports ({candidates.length})
+                Review Detected Accounts ({candidates.length})
               </h2>
               <p className="text-xs text-[#71717A]">
-                Verify what OCR read from your uploaded statement, then click Save to Estate. Temporary drafts are deleted automatically after confirmation.
+                Confirm the details read from your uploaded file, then click Save to Estate.
               </p>
             </div>
           </div>
@@ -242,13 +242,10 @@ export function OwnerDocumentsPage() {
             return (
               <div key={cand.extraction_id} className="card-ledger border-2 border-[#09090B]">
                 <div className="px-5 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs">
-                    <span className="font-semibold text-[#09090B]">Statement Draft</span>
-                    <span className="font-mono text-[#71717A] ml-2">
-                      from Document #{cand.pg_document_id} · {cand.engine}
-                    </span>
+                  <div className="text-xs font-semibold text-[#09090B]">
+                    Detected Account Details
                   </div>
-                  <StatusBadge status={humanLabel(cand.status)} />
+                  <StatusBadge status={cand.status} />
                 </div>
 
                 <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -454,13 +451,17 @@ export function OwnerDocumentsPage() {
                         <div className="font-medium text-[#09090B]">
                           {doc.filename || `document_${doc.document_id}`}
                         </div>
-                        <div className="font-mono text-[10px] text-[#71717A]">
-                          Document #{doc.document_id}
-                        </div>
                       </td>
                       <td className="py-3 px-4">{humanLabel(doc.document_type)}</td>
-                      <td className="py-3 px-4 font-mono text-[#52525B]">
-                        {doc.asset_ids.length > 0 ? doc.asset_ids.map((id) => `#${id}`).join(", ") : "—"}
+                      <td className="py-3 px-4 text-[#52525B]">
+                        {doc.asset_ids.length > 0
+                          ? doc.asset_ids
+                              .map((id) => {
+                                const match = assets.find((a) => a.asset_id === id);
+                                return match ? match.institution_name : `Asset #${id}`;
+                              })
+                              .join(", ")
+                          : "—"}
                       </td>
                       <td className="py-3 px-4 font-mono text-[#71717A] tabular-nums">
                         {doc.uploaded_at ? new Date(doc.uploaded_at).toLocaleString() : "—"}
