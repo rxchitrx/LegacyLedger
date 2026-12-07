@@ -64,11 +64,19 @@ def get_my_claimant_assets(user: dict = Depends(get_current_user)):
     with get_pg_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT claimant_name, asset_id, asset_type, account_mask,
-                   institution_name, workflow_id, workflow_status, access_mode
-            FROM v_authorized_claimant_assets
-            WHERE claimant_person_id = %s
-            ORDER BY asset_id;
+            SELECT v.claimant_name, v.asset_id, v.asset_type, v.account_mask,
+                   v.institution_name, v.workflow_id, v.workflow_status, v.access_mode,
+                   (SELECT COUNT(*) FROM checklist_item ci
+                    WHERE ci.workflow_id = v.workflow_id AND ci.status IN ('COMPLETED', 'WAIVED')) AS resolved_items,
+                   (SELECT COUNT(*) FROM checklist_item ci
+                    WHERE ci.workflow_id = v.workflow_id) AS total_items,
+                   (SELECT rr.title FROM checklist_item ci
+                    JOIN rule_requirement rr ON rr.requirement_id = ci.requirement_id
+                    WHERE ci.workflow_id = v.workflow_id AND ci.status = 'PENDING'
+                    ORDER BY rr.required DESC, ci.item_id LIMIT 1) AS next_step_title
+            FROM v_authorized_claimant_assets v
+            WHERE v.claimant_person_id = %s
+            ORDER BY v.asset_id;
             """,
             (user["person_id"],),
         )
@@ -207,6 +215,24 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
             (workflow_id, workflow["asset_id"]),
         )
         doc_rows = cur.fetchall()
+
+        cur.execute(
+            """
+            SELECT event_id, action, occurred_at, target_type, target_ref
+            FROM audit_event
+            WHERE (target_type = 'WORKFLOW' AND target_ref = %s)
+               OR (target_type = 'CHECKLIST_ITEM' AND target_ref IN (
+                   SELECT item_id::text FROM checklist_item WHERE workflow_id = %s
+               ))
+               OR (target_type = 'CORRECTION' AND target_ref IN (
+                   SELECT correction_id::text FROM correction WHERE workflow_id = %s
+               ))
+            ORDER BY event_id DESC
+            LIMIT 8;
+            """,
+            (str(workflow_id), workflow_id, workflow_id),
+        )
+        workflow["recent_activity"] = _rows_to_dicts(cur)
 
     mongo_db = get_mongo_db()
     documents = []

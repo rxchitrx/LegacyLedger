@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Edit3, Plus, Check, X, Users, ShieldCheck, Percent } from "lucide-react";
+import { ChevronDown, ChevronRight, Edit3, Plus, Check, X, Users, ShieldCheck, Percent, List, GitFork } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -8,6 +8,7 @@ import type { OwnerAsset, OwnerEstateResponse } from "../../types";
 import { humanLabel } from "../../utils/labels";
 
 import { ASSET_TYPES, AssetRegistrationForm } from "./AssetRegistrationForm";
+import { EstateGraphView } from "./EstateGraphView";
 
 function getClaimRoutesForAsset(assetType: string): string[] {
   if (assetType === "INSURANCE" || assetType === "PPF_EPF") {
@@ -24,6 +25,9 @@ export function OwnerEstatePage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [viewMode, setViewMode] = useState<"list" | "graph">("list");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [readinessFilter, setReadinessFilter] = useState<"all" | "attention" | "ready">("all");
   const [expandedAssetId, setExpandedAssetId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<AssetTab>("nominations");
   const [showAddForm, setShowAddForm] = useState(false);
@@ -348,8 +352,92 @@ export function OwnerEstatePage() {
           No assets registered in this estate yet. Click <strong>Register Asset</strong> above to add one.
         </div>
       ) : (
+        (() => {
+          const q = searchQuery.trim().toLowerCase();
+          const isAssetReady = (a: OwnerAsset) =>
+            a.has_claimant && a.has_documents && a.documentation_status === "READY" && !a.missing_nomination_detail && !a.missing_checklist;
+          const filteredAssets = data.assets.filter((a) => {
+            if (readinessFilter === "ready" && !isAssetReady(a)) return false;
+            if (readinessFilter === "attention" && isAssetReady(a)) return false;
+            if (!q) return true;
+            return (
+              (a.institution_name || "").toLowerCase().includes(q) ||
+              a.account_mask.toLowerCase().includes(q) ||
+              humanLabel(a.asset_type).toLowerCase().includes(q)
+            );
+          });
+          const filteredData: OwnerEstateResponse = { ...data, assets: filteredAssets };
+
+          return (
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter by bank, type, or mask…"
+                className="input-ledger text-xs py-1.5 w-52"
+              />
+              <div className="inline-flex border border-[#E4E4E7] bg-[#F8F8F9] p-0.5 text-[11px] font-mono">
+                {([["all", "All"], ["attention", "Needs Attention"], ["ready", "Ready"]] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setReadinessFilter(key)}
+                    className={`px-2.5 py-1 transition-colors ${
+                      readinessFilter === key ? "bg-[#09090B] text-white" : "text-[#52525B] hover:text-[#09090B]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="inline-flex border border-[#E4E4E7] bg-[#F8F8F9] p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 font-mono text-[11px] uppercase tracking-wider transition-colors ${
+                  viewMode === "list" ? "bg-[#09090B] text-white" : "text-[#52525B] hover:text-[#09090B]"
+                }`}
+              >
+                <List className="h-3.5 w-3.5" />
+                List
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("graph")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 font-mono text-[11px] uppercase tracking-wider transition-colors ${
+                  viewMode === "graph" ? "bg-[#09090B] text-white" : "text-[#52525B] hover:text-[#09090B]"
+                }`}
+              >
+                <GitFork className="h-3.5 w-3.5" />
+                Graph
+              </button>
+            </div>
+          </div>
+
+          {filteredAssets.length === 0 ? (
+            <div className="card-ledger p-6 text-center text-xs text-[#71717A]">
+              No assets match your filter.{" "}
+              <button type="button" onClick={() => { setSearchQuery(""); setReadinessFilter("all"); }} className="underline text-[#09090B]">
+                Reset filters
+              </button>
+            </div>
+          ) : viewMode === "graph" ? (
+            <EstateGraphView
+              data={filteredData}
+              onSelectAsset={(assetId) => {
+                setViewMode("list");
+                setExpandedAssetId(assetId);
+                setActiveTab("nominations");
+                setShowAddForm(false);
+              }}
+            />
+          ) : (
         <div className="space-y-4">
-          {data.assets.map((asset) => {
+          {filteredAssets.map((asset) => {
             const isExpanded = expandedAssetId === asset.asset_id;
             const isEditing = editingAssetId === asset.asset_id;
             const assetOwnership = data.ownership_shares.filter((o) => o.asset_id === asset.asset_id);
@@ -947,6 +1035,10 @@ export function OwnerEstatePage() {
             );
           })}
         </div>
+          )}
+        </div>
+          );
+        })()
       )}
     </div>
   );

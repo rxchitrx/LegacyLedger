@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
 import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { StepBar } from "../../components/StepBar";
 import { humanLabel } from "../../utils/labels";
-import type { OwnerReleaseAlert, ReleaseSummaryResponse } from "../../types";
+import type { AuditEvent, OwnerReleaseAlert, ReleaseSummaryResponse } from "../../types";
 
 const RELEASE_STEPS = [
   { label: "Certificate Filed", hint: "Claimant uploads proof" },
@@ -33,6 +34,7 @@ function getReleaseStep(alert: OwnerReleaseAlert | undefined): { step: number; f
 export function OwnerAlertsPage() {
   const [alerts, setAlerts] = useState<OwnerReleaseAlert[]>([]);
   const [summary, setSummary] = useState<ReleaseSummaryResponse | null>(null);
+  const [recentEvents, setRecentEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -43,14 +45,16 @@ export function OwnerAlertsPage() {
 
   const loadAll = async () => {
     try {
-      const [alertList, summaryRes, estateRes] = await Promise.all([
+      const [alertList, summaryRes, estateRes, auditRes] = await Promise.all([
         api.getOwnerReleaseAlerts(),
         api.getReleaseSummary(),
         api.getOwnerEstate(),
+        api.getPrivacyAudit(),
       ]);
       setAlerts(alertList);
       setSummary(summaryRes);
       setEstateStatus(estateRes.estate?.status ?? null);
+      setRecentEvents(auditRes.events.slice(0, 6));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load release information");
     } finally {
@@ -283,6 +287,35 @@ export function OwnerAlertsPage() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* Compact Recent Estate Activity Timeline */}
+          {recentEvents.length > 0 && (
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="font-mono text-xs uppercase tracking-wider font-semibold">
+                  Recent Estate Activity
+                </h2>
+                <Link to="/owner/privacy" className="font-mono text-[11px] underline text-[#52525B] hover:text-[#09090B]">
+                  Full audit log
+                </Link>
+              </div>
+              <div className="card-ledger divide-y divide-[#E4E4E7]">
+                {recentEvents.map((ev) => (
+                  <div key={ev.event_id} className="px-4 py-2.5 flex items-center justify-between gap-4 text-xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-medium text-[#09090B]">{humanLabel(ev.action)}</span>
+                      <span className="font-mono text-[10px] text-[#71717A] truncate">
+                        {humanLabel(ev.target_type)} #{ev.target_ref}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] text-[#71717A] tabular-nums shrink-0">
+                      {new Date(ev.occurred_at).toLocaleString()}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           )}

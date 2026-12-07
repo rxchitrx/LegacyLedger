@@ -382,6 +382,24 @@ export function ClaimantWorkflowPage() {
                   </button>
                 </form>}
               </div>
+
+              {detail.recent_activity && detail.recent_activity.length > 0 && (
+                <div className="card-ledger overflow-hidden">
+                  <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-xs uppercase tracking-wider font-semibold">
+                    Claim Activity ({detail.recent_activity.length})
+                  </div>
+                  <ul className="divide-y divide-[#E4E4E7]">
+                    {detail.recent_activity.map((ev) => (
+                      <li key={ev.event_id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+                        <span className="font-medium text-[#09090B]">{humanLabel(ev.action)}</span>
+                        <span className="font-mono text-[10px] text-[#71717A] tabular-nums shrink-0">
+                          {new Date(ev.occurred_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
         </>

@@ -156,6 +156,9 @@ export interface ClaimantAssetRow {
   workflow_id: number;
   workflow_status: string;
   access_mode: string;
+  resolved_items?: number;
+  total_items?: number;
+  next_step_title?: string | null;
 }
 
 export interface ChecklistItem {
@@ -200,6 +203,7 @@ export interface WorkflowDetail {
   checklist: ChecklistItem[];
   corrections: WorkflowCorrection[];
   documents: WorkflowDocument[];
+  recent_activity?: AuditEvent[];
 }
 
 export interface ReleaseSummaryItem {

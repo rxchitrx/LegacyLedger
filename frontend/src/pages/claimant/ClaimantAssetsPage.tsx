@@ -79,38 +79,55 @@ export function ClaimantAssetsPage() {
               <tr className="bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-[10px] uppercase tracking-wider text-[#52525B]">
                 <th className="py-3 px-4">Institution &amp; Asset</th>
                 <th className="py-3 px-4">Account Mask</th>
-                <th className="py-3 px-4">Access</th>
+                <th className="py-3 px-4">Checklist Progress</th>
                 <th className="py-3 px-4">Claim Stage</th>
                 <th className="py-3 px-4 text-right">Next Step</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E4E4E7] text-sm">
-              {rows.map((row) => (
-                <tr key={row.workflow_id} className="hover:bg-[#F8F8F9]">
-                  <td className="py-3.5 px-4">
-                    <div className="font-medium text-[#09090B]">{row.institution_name}</div>
-                    <div className="text-xs text-[#71717A]">{humanLabel(row.asset_type)}</div>
-                  </td>
-                  <td className="py-3.5 px-4 font-mono text-xs tabular-nums text-[#52525B]">
-                    {row.account_mask}
-                  </td>
-                  <td className="py-3.5 px-4 text-xs text-[#52525B]">
-                    {humanLabel(row.access_mode)}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <StatusBadge status={humanLabel(row.workflow_status)} />
-                  </td>
-                  <td className="py-3.5 px-4 text-right">
-                    <Link
-                      to={`/claimant/workflows/${row.workflow_id}`}
-                      className="btn-secondary py-1.5 px-3 text-xs"
-                    >
-                      Continue Claim
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+              {rows.map((row) => {
+                const resolved = row.resolved_items ?? 0;
+                const total = row.total_items ?? 0;
+                const pct = total > 0 ? Math.round((resolved / total) * 100) : 0;
+
+                return (
+                  <tr key={row.workflow_id} className="hover:bg-[#F8F8F9]">
+                    <td className="py-3.5 px-4">
+                      <div className="font-medium text-[#09090B]">{row.institution_name}</div>
+                      <div className="text-xs text-[#71717A]">{humanLabel(row.asset_type)}</div>
+                    </td>
+                    <td className="py-3.5 px-4 font-mono text-xs tabular-nums text-[#52525B]">
+                      {row.account_mask}
+                    </td>
+                    <td className="py-3.5 px-4 min-w-[200px]">
+                      <div className="flex items-center justify-between font-mono text-[10px] text-[#52525B] mb-1">
+                        <span>{resolved} / {total} steps</span>
+                        <span>{pct}%</span>
+                      </div>
+                      <div className="h-1.5 w-full bg-[#E4E4E7] overflow-hidden">
+                        <div className="h-full bg-[#09090B]" style={{ width: `${pct}%` }} />
+                      </div>
+                      {row.next_step_title && row.workflow_status !== "SETTLED" && (
+                        <div className="mt-1 text-[11px] text-[#71717A] truncate max-w-[240px]" title={row.next_step_title}>
+                          Next: {row.next_step_title}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <StatusBadge status={humanLabel(row.workflow_status)} />
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <Link
+                        to={`/claimant/workflows/${row.workflow_id}`}
+                        className="btn-secondary py-1.5 px-3 text-xs"
+                      >
+                        Continue Claim
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
