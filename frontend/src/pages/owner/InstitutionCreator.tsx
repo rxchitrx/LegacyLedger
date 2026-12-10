@@ -2,9 +2,10 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { Institution } from "../../types";
 
-export function InstitutionCreator({ onCreated, disabled }: {
+export function InstitutionCreator({ onCreated, disabled, suggestedName }: {
   onCreated: (institution: Institution) => void;
   disabled?: boolean;
+  suggestedName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -38,6 +39,10 @@ export function InstitutionCreator({ onCreated, disabled }: {
       {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
     </div>
   ) : (
-    <button type="button" className="btn-ghost text-xs" disabled={disabled} onClick={() => setOpen(true)}>+ Add new institution</button>
+    <div className="flex flex-wrap items-baseline gap-x-2">
+      <button type="button" className="btn-ghost text-xs" disabled={disabled}
+        onClick={() => { setName(suggestedName ?? ""); setOpen(true); }}>+ Add new institution</button>
+      {suggestedName && <span className="text-[11px] text-zinc-600">Detected {suggestedName}</span>}
+    </div>
   );
 }

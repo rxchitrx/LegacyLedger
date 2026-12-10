@@ -171,6 +171,9 @@ export const api = {
       extraction_id: string | null;
       engine: string;
       extracted_fields: unknown;
+      detected_document_type: string;
+      classification_confidence: number;
+      consistency_warnings: string[];
     }>("/owner/documents", {
       method: "POST",
       body: formData,
@@ -182,7 +185,7 @@ export const api = {
   listExtractions: () => request<ExtractionCandidate[]>("/owner/extractions"),
   confirmExtraction: (
     extractionId: string,
-    payload: { institution_id: number; asset_type: string; raw_identifier: string }
+    payload: { institution_id: number; asset_type: string; raw_identifier: string; handoff_note?: string | null } & Partial<AssetMetadata>
   ) =>
     request(`/owner/extractions/${extractionId}/confirm`, {
       method: "POST",

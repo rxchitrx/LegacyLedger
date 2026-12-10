@@ -1,3 +1,4 @@
+import { AssetMetadataInputs } from "../../components/AssetDetails";
 import { InstitutionCreator } from "./InstitutionCreator";
 import { DocumentActions } from "../../components/DocumentPreviewModal";
 import React, { useEffect, useState } from "react";
@@ -7,9 +8,10 @@ import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { humanLabel } from "../../utils/labels";
-import type { DocumentVersion, ExtractionCandidate, Institution, OwnerAsset, OwnerDocument } from "../../types";
+import type { AssetMetadata, DocumentVersion, ExtractionCandidate, Institution, OwnerAsset, OwnerDocument } from "../../types";
 
 const DOCUMENT_TYPES = [
+  "AUTO",
   "BANK_STATEMENT",
   "MUTUAL_FUND_CAS",
   "INSURANCE_POLICY",
@@ -31,13 +33,19 @@ interface DraftForm {
   institution_id: string;
   asset_type: string;
   raw_identifier: string;
+  metadata: AssetMetadata;
+  suggestedInstitution: string;
 }
 
 function normalizeFields(raw: ExtractionCandidate["extracted_fields"]): Array<{ label: string; value: string; confidence?: number }> {
   if (Array.isArray(raw)) {
     return raw.map((item) => ({
       label: humanLabel(item.field),
-      value: String(item.value ?? ""),
+      value: item.field === "value_band"
+        ? humanLabel(String(item.value))
+        : item.field === "detected_amount" && typeof item.value === "number"
+          ? new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(item.value)
+          : String(item.value ?? ""),
       confidence: item.confidence,
     }));
   }
@@ -50,30 +58,47 @@ function normalizeFields(raw: ExtractionCandidate["extracted_fields"]): Array<{ 
   return [];
 }
 
-function buildInitialDraft(cand: ExtractionCandidate, institutions: Institution[]): DraftForm {
-  const map: Record<string, string> = {};
-  if (Array.isArray(cand.extracted_fields)) {
-    for (const item of cand.extracted_fields) {
-      if (item?.field) map[item.field] = String(item.value ?? "");
-    }
-  } else if (cand.extracted_fields && typeof cand.extracted_fields === "object") {
-    for (const [k, v] of Object.entries(cand.extracted_fields)) {
-      map[k] = String(v ?? "");
-    }
-  }
-  const detectedType = String(cand.asset_type || map.asset_type || map.category || "BANK_ACCOUNT").toUpperCase();
-  const matchedType = ASSET_TYPES.includes(detectedType) ? detectedType : "BANK_ACCOUNT";
-  const detectedId = String(
-    map.raw_identifier || map.account_number || map.folio_number || map.policy_number || ""
-  );
-  const detectedInst = String(map.institution || map.institution_name || "").toLowerCase();
-  const matchedInst = institutions.find((i) => detectedInst && i.name.toLowerCase().includes(detectedInst));
+function institutionKey(name: string) {
+  const key = name.trim().toLowerCase().replace(/\s+(?:ltd\.?|limited)$/, "").replace(/\s+/g, " ");
+  return ({
+    sbi: "state bank of india",
+    pnb: "punjab national bank",
+    lic: "lic of india",
+    "post office": "india post",
+  } as Record<string, string>)[key] ?? key;
+}
 
+function buildInitialDraft(cand: ExtractionCandidate, institutions: Institution[]): DraftForm {
+  const fields = Array.isArray(cand.extracted_fields)
+    ? cand.extracted_fields.map(({ field, value }) => [field, String(value ?? "")] as const)
+    : Object.entries(cand.extracted_fields ?? {}).map(([field, value]) => [field, String(value ?? "")] as const);
+  const valueOf = (key: string) => fields.find(([field]) => field === key)?.[1];
+  const detectedType = (cand.asset_type || valueOf("asset_type") || valueOf("category") || "BANK_ACCOUNT").toUpperCase();
+  const detectedInstitutions = fields
+    .filter(([field, value]) => value && (field === "institution" || field === "institution_name"))
+    .map(([, value]) => value);
+  const matchedInst = institutions.find((item) => {
+    const keys = item.name.split(/\s+\/\s+/).map(institutionKey);
+    return detectedInstitutions.some((name) => keys.includes(institutionKey(name)));
+  });
+  const band = valueOf("value_band");
   return {
-    institution_id: String(matchedInst?.institution_id ?? institutions[0]?.institution_id ?? ""),
-    asset_type: matchedType,
-    raw_identifier: detectedId,
+    institution_id: String(matchedInst?.institution_id ?? ""),
+    asset_type: ASSET_TYPES.includes(detectedType) ? detectedType : "BANK_ACCOUNT",
+    raw_identifier: valueOf("raw_identifier") || valueOf("account_number") || valueOf("folio_number") || valueOf("policy_number") || "",
+    suggestedInstitution: matchedInst ? "" : detectedInstitutions[0] ?? "",
+    metadata: {
+      branch_name: valueOf("branch_name") ?? null,
+      value_band: band === "UNDER_5L" || band === "BETWEEN_5L_15L" || band === "OVER_15L" || band === "UNKNOWN" ? band : null,
+      maturity_date: valueOf("maturity_date") ?? null,
+    },
   };
+}
+
+function classificationText(type: string, confidence?: number) {
+  if (type === "UNKNOWN") return "Document type could not be detected.";
+  const score = confidence == null ? "" : ` · ${Math.round(confidence * 100)}% confidence`;
+  return `Detected ${humanLabel(type)}${score}`;
 }
 
 function DocumentVersionHistory({ doc, editable, onUploaded }: {
@@ -166,7 +191,8 @@ export function OwnerDocumentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [documentType, setDocumentType] = useState("BANK_STATEMENT");
+  const [consistencyWarnings, setConsistencyWarnings] = useState<string[]>([]);
+  const [documentType, setDocumentType] = useState("AUTO");
   const [searchParams] = useSearchParams();
   const [selectedAssetIds, setSelectedAssetIds] = useState<number[]>(() => {
     const assetId = Number(searchParams.get("asset"));
@@ -213,9 +239,11 @@ export function OwnerDocumentsPage() {
     );
   };
 
-  const handleUpload = async (e: React.FormEvent) => {
+  const handleUpload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!file) return;
+    const form = e.currentTarget;
+    setConsistencyWarnings([]);
     setUploading(true);
     setError(null);
     setNotice(null);
@@ -227,12 +255,13 @@ export function OwnerDocumentsPage() {
 
       const res = await api.uploadDocument(fd);
       setFile(null);
+      form.reset();
       setSelectedAssetIds([]);
-      setNotice(
-        res.extraction_id
-          ? "Document uploaded and encrypted. Review the detected account details below."
-          : "Supporting document uploaded and encrypted."
-      );
+      setConsistencyWarnings(res.consistency_warnings);
+      const detected = classificationText(res.detected_document_type, res.classification_confidence);
+      setNotice(res.extraction_id
+        ? `${detected} · Review the detected account details below.`
+        : `Document uploaded. ${detected}`);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
@@ -253,6 +282,7 @@ export function OwnerDocumentsPage() {
         institution_id: Number(draft.institution_id),
         asset_type: draft.asset_type,
         raw_identifier: draft.raw_identifier.trim(),
+        ...draft.metadata,
       });
       setNotice("Asset saved to your asset vault.");
       await loadData();
@@ -305,11 +335,23 @@ export function OwnerDocumentsPage() {
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
       {notice && (
-        <div className="mb-6 border border-[#09090B] bg-[#F8F8F9] px-4 py-3 font-mono text-xs flex items-center justify-between">
+        <div role="status" className="mb-6 border border-[#09090B] bg-[#F8F8F9] px-4 py-3 font-mono text-xs flex items-center justify-between">
           <span>{notice}</span>
           <button onClick={() => setNotice(null)} className="underline ml-4">
             DISMISS
           </button>
+        </div>
+      )}
+
+      {consistencyWarnings.length > 0 && (
+        <div role="status" className="mb-6 border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <div className="flex items-center justify-between gap-3">
+            <p className="font-semibold">Review differences with linked assets</p>
+            <button type="button" onClick={() => setConsistencyWarnings([])} className="text-xs underline">Dismiss</button>
+          </div>
+          <ul className="mt-1 list-disc space-y-1 pl-5">
+            {consistencyWarnings.map((warning) => <li key={warning}>{warning}</li>)}
+          </ul>
         </div>
       )}
 
@@ -334,7 +376,9 @@ export function OwnerDocumentsPage() {
               <div key={cand.extraction_id} className="card-ledger border-2 border-[#09090B]">
                 <div className="px-5 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-semibold text-[#09090B]">
-                    Detected Account Details
+                    {cand.detected_document_type
+                      ? classificationText(cand.detected_document_type, cand.classification_confidence)
+                      : "Detected Account Details"}
                   </div>
                   <div className="flex items-center gap-2">
                     <StatusBadge status={cand.status} />
@@ -346,7 +390,7 @@ export function OwnerDocumentsPage() {
                 <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <div>
                     <div className="font-mono text-[11px] uppercase tracking-wider text-[#52525B] mb-2">
-                      What OCR Detected
+                      Extracted from Document
                     </div>
                     {readableFields.length === 0 ? (
                       <div className="border border-dashed border-[#D4D4D8] p-4 text-xs text-[#71717A]">
@@ -389,16 +433,18 @@ export function OwnerDocumentsPage() {
                             }
                             className="input-ledger text-xs py-1.5"
                           >
+                            <option value="">Select an institution</option>
                             {institutions.map((inst) => (
                               <option key={inst.institution_id} value={inst.institution_id}>
                                 {inst.name}
                               </option>
                             ))}
                           </select>
-                          <InstitutionCreator disabled={!editable || busyId === cand.extraction_id} onCreated={(item) => {
+                          <InstitutionCreator suggestedName={draft.suggestedInstitution}
+                            disabled={!editable || busyId === cand.extraction_id} onCreated={(item) => {
                             setInstitutions((current) => current.some((old) => old.institution_id === item.institution_id)
                               ? current : [...current, item]);
-                            setDrafts((current) => ({ ...current, [cand.extraction_id]: { ...current[cand.extraction_id], institution_id: String(item.institution_id) } }));
+                            setDrafts((current) => ({ ...current, [cand.extraction_id]: { ...current[cand.extraction_id], institution_id: String(item.institution_id), suggestedInstitution: "" } }));
                           }} />
                         </div>
                         <div>
@@ -440,6 +486,9 @@ export function OwnerDocumentsPage() {
                           Enter the full unmasked number from your original document (not XXXX-…).
                         </p>
                       </div>
+                      <AssetMetadataInputs value={draft.metadata} onChange={(metadata) =>
+                        setDrafts((current) => ({ ...current, [cand.extraction_id]: { ...draft, metadata } }))
+                      } />
                       <button type="submit" disabled={!editable || busyId === cand.extraction_id} className="btn-primary w-full">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {busyId === cand.extraction_id ? "SAVING TO MY ASSETS..." : "CONFIRM & SAVE TO MY ASSETS"}

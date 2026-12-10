@@ -4,10 +4,11 @@ import re
 from urllib.parse import quote
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 import psycopg
 from pymongo.errors import PyMongoError
 
+from api.routes.owner import AssetMetadataIn
 from legacyledger.auth import get_current_user
 from legacyledger.estate import lock_editable_estate, require_estate_assets
 from legacyledger.config import HMAC_KEY
@@ -17,19 +18,17 @@ from legacyledger.extraction.extractor import (
     DocumentValidationError,
     extract_statement_candidates,
 )
+from legacyledger.nlp.doc_classifier import OWNER_DOCUMENT_TYPES
+from legacyledger.nlp.financial_ner import institution_key
+from legacyledger.nlp.name_matcher import match_person_name
 from legacyledger.storage.metadata import file_version_history, latest_file_versions
 from legacyledger.storage.proof_cleanup import purge_claimant_proof
 from legacyledger.storage.vault import delete_object, encrypt_and_store, read_and_decrypt
 
 router = APIRouter(tags=["Documents & Extraction"])
 
-OWNER_DOCUMENT_TYPES = {
-    "BANK_STATEMENT", "MUTUAL_FUND_CAS", "INSURANCE_POLICY",
-    "FD_RECEIPT", "NOMINATION_FORM", "IDENTITY_PROOF",
-}
 
-
-class ConfirmExtractionIn(BaseModel):
+class ConfirmExtractionIn(AssetMetadataIn):
     institution_id: int
     asset_type: str = Field(..., min_length=2)
     raw_identifier: str = Field(..., min_length=4, max_length=80)
@@ -168,6 +167,40 @@ def delete_owner_document(document_id: int, user: dict = Depends(get_current_use
     return {"status": "deleted", "document_id": document_id}
 
 
+def _consistency_warnings(cur, linked_ids: list[int], fields: list[dict]) -> list[str]:
+    if not linked_ids:
+        return []
+    institutions = {institution_key(item["value"]) for item in fields if item["field"] == "institution_name"}
+    suffixes = {item["value"][-4:].upper() for item in fields if item["field"] == "account_mask"}
+    nominees = {item["value"] for item in fields if item["field"] == "nominee_name"}
+
+    cur.execute(
+        """
+        SELECT a.asset_id, i.name, a.account_mask,
+               ARRAY(SELECT p.display_name FROM nomination n
+                     JOIN person p ON p.person_id = n.nominee_person_id
+                     WHERE n.asset_id = a.asset_id)
+        FROM asset a JOIN institution i ON i.institution_id = a.institution_id
+        WHERE a.asset_id = ANY(%s)
+        ORDER BY a.asset_id
+        """,
+        (linked_ids,),
+    )
+    warnings = []
+    for asset_id, institution, account_mask, recorded_nominees in cur.fetchall():
+        recorded_institutions = {institution_key(name) for name in re.split(r"\s+/\s+", institution)}
+        if institutions and not institutions.intersection(recorded_institutions):
+            warnings.append(f"The detected institution differs from the recorded institution for asset #{asset_id}.")
+        if suffixes and account_mask and account_mask[-4:].upper() not in suffixes:
+            warnings.append(f"The detected account or reference last four characters differ for asset #{asset_id}.")
+        if nominees and recorded_nominees and not any(
+            match_person_name(detected, recorded)["matched"]
+            for detected in nominees for recorded in recorded_nominees
+        ):
+            warnings.append(f"The detected nominee name does not match the recorded nominations for asset #{asset_id}.")
+    return warnings
+
+
 @router.post("/owner/documents")
 def upload_document(
     document_type: str = Form(...),
@@ -179,7 +212,7 @@ def upload_document(
         raise HTTPException(status_code=403, detail="Only owners can upload vault documents")
 
     filename = file.filename or "upload.pdf"
-    if document_type not in OWNER_DOCUMENT_TYPES:
+    if document_type != "AUTO" and document_type not in OWNER_DOCUMENT_TYPES:
         raise HTTPException(status_code=422, detail="Choose a supported document type.")
     raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
     try:
@@ -190,7 +223,7 @@ def upload_document(
     linked_ids = [int(x.strip()) for x in asset_ids.split(",") if x.strip().isdigit()]
     vault_object_id = None
     fields = extraction["extracted_fields"]
-    extraction_id = f"ext_{uuid.uuid4().hex}" if (fields and not linked_ids) else None
+    extraction_id = f"ext_{uuid.uuid4().hex}" if (extraction["asset_type"] and not linked_ids) else None
     version_id = f"ver_{uuid.uuid4().hex}"
     now = datetime.now(timezone.utc)
     mongo_db = get_mongo_db()
@@ -198,11 +231,12 @@ def upload_document(
         with get_pg_conn() as conn, conn.cursor() as cur:
             estate_id = lock_editable_estate(cur, user["person_id"])
             require_estate_assets(cur, estate_id, linked_ids)
+            warnings = _consistency_warnings(cur, linked_ids, fields)
             vault_meta = encrypt_and_store(raw_bytes)
             vault_object_id = vault_meta["vault_object_id"]
             cur.execute(
                 "INSERT INTO document (uploader_person_id, document_type) VALUES (%s, %s) RETURNING document_id;",
-                (user["person_id"], document_type),
+                (user["person_id"], extraction["document_type"]),
             )
             document_id = cur.fetchone()[0]
             for aid in set(linked_ids):
@@ -221,6 +255,8 @@ def upload_document(
                     "owner_person_id": user["person_id"], "engine": extraction["engine"],
                     "asset_type": extraction["asset_type"], "status": "PENDING_OWNER_REVIEW",
                     "extracted_fields": fields, "created_at": now,
+                    "detected_document_type": extraction["detected_document_type"],
+                    "classification_confidence": extraction["classification_confidence"],
                 })
     except (psycopg.Error, PyMongoError) as exc:
         if vault_object_id:
@@ -240,6 +276,9 @@ def upload_document(
         "vault_object_id": vault_object_id,
         "extracted_fields": extraction["extracted_fields"],
         "engine": extraction["engine"],
+        "detected_document_type": extraction["detected_document_type"],
+        "classification_confidence": extraction["classification_confidence"],
+        "consistency_warnings": warnings,
     }
 
 
@@ -284,11 +323,13 @@ def confirm_extraction(
 
             cur.execute(
                 """
-                INSERT INTO asset (estate_id, institution_id, asset_type, account_mask, identifier_hash)
-                VALUES (%s, %s, %s, %s, encode(hmac(%s, %s, 'sha256'), 'hex'))
+                INSERT INTO asset (estate_id, institution_id, asset_type, account_mask, identifier_hash,
+                                   branch_name, value_band, maturity_date, handoff_note)
+                VALUES (%s, %s, %s, %s, encode(hmac(%s, %s, 'sha256'), 'hex'), %s, %s, %s, %s)
                 RETURNING asset_id;
                 """,
-                (estate_id, payload.institution_id, payload.asset_type, mask, payload.raw_identifier, HMAC_KEY),
+                (estate_id, payload.institution_id, payload.asset_type, mask, payload.raw_identifier, HMAC_KEY,
+                 payload.branch_name, payload.value_band, payload.maturity_date, payload.handoff_note),
             )
             asset_id = cur.fetchone()[0]
             if cand.get("pg_document_id"):

@@ -121,6 +121,8 @@ export interface ExtractedFieldItem {
 export interface ExtractionCandidate {
   extraction_id: string;
   asset_type?: string;
+  detected_document_type?: string;
+  classification_confidence?: number;
   pg_document_id: number;
   owner_person_id: number;
   engine: string;

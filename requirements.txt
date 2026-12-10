@@ -12,3 +12,5 @@ onnxruntime>=1.32.0
 numpy>=2.5.5
 tokenizers>=0.23.3
 huggingface-hub>=2.7.0
+rapidfuzz>=3.14.0
+indic-transliteration>=2.3.0
