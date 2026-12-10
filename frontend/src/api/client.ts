@@ -2,6 +2,9 @@ import type {
   AuditLogResponse,
   AuthUser,
   ClaimantAssetRow,
+  ClaimantDocument,
+  Institution,
+  Person,
   ClaimantEstateOption,
   ClaimantReleaseRequest,
   ExtractionCandidate,
@@ -61,36 +64,33 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function downloadDocument(documentId: number, fallbackFilename?: string): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/documents/${documentId}/download`, {
-    method: "GET",
+export async function fetchDocument(documentId: number, inline = false, signal?: AbortSignal) {
+  const query = inline ? "?inline=true" : "";
+  const res = await fetch(`${API_BASE_URL}/documents/${documentId}/download${query}`, {
     credentials: "include",
+    signal,
   });
-
   if (!res.ok) {
-    let detail = `Download failed (${res.status})`;
-    try {
-      const body = await res.json();
-      if (typeof body?.detail === "string") detail = body.detail;
-    } catch {
-      // ignore
-    }
-    throw new ApiError(res.status, detail);
+    const body = await res.json().catch(() => null);
+    throw new ApiError(res.status, typeof body?.detail === "string" ? body.detail : "Could not open the file.");
   }
+  return res;
+}
 
-  const blob = await res.blob();
+export async function downloadDocument(documentId: number, fallbackFilename?: string): Promise<void> {
+  const res = await fetchDocument(documentId);
   const disposition = res.headers.get("Content-Disposition") || "";
-  const match = disposition.match(/filename="?([^"]+)"?/i);
-  const filename = match?.[1] || fallbackFilename || `document_${documentId}`;
-
-  const url = URL.createObjectURL(blob);
+  const match = disposition.match(/(?:^|;)\s*filename="([^"]*)"/i);
+  const extended = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const filename = extended ? decodeURIComponent(extended[1]) : match?.[1] || fallbackFilename || `document_${documentId}`;
+  const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export const api = {
@@ -108,12 +108,12 @@ export const api = {
   setupEstate: () => request<OwnerEstateResponse>("/owner/estate", { method: "POST" }),
   removeDesignation: (assetId: number, claimantId: number) =>
     request(`/owner/assets/${assetId}/designations/${claimantId}`, { method: "DELETE" }),
-  createAsset: (payload: { institution_id: number; asset_type: string; raw_identifier: string }) =>
+  createAsset: (payload: { institution_id: number; asset_type: string; raw_identifier: string; handoff_note?: string | null }) =>
     request<{ asset_id: number }>("/owner/assets", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  updateAsset: (assetId: number, payload: { asset_type?: string; account_mask?: string }) =>
+  updateAsset: (assetId: number, payload: { asset_type?: string; account_mask?: string; handoff_note?: string | null }) =>
     request(`/owner/assets/${assetId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
@@ -142,7 +142,20 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  deleteAsset: (assetId: number) => request(`/owner/assets/${assetId}`, { method: "DELETE" }),
+  removeNomination: (assetId: number, personId: number) =>
+    request(`/owner/assets/${assetId}/nominations/${personId}`, { method: "DELETE" }),
+  removeOwnership: (assetId: number, personId: number) =>
+    request(`/owner/assets/${assetId}/ownership/${personId}`, { method: "DELETE" }),
+  createInstitution: (name: string) =>
+    request<Institution>("/owner/institutions", { method: "POST", body: JSON.stringify({ name }) }),
+  createPerson: (payload: { display_name: string; create_claimant_account: boolean; username?: string; password?: string }) =>
+    request<Person>("/owner/people", { method: "POST", body: JSON.stringify(payload) }),
+
   // Documents & Extractions
+  setDocumentLink: (documentId: number, assetId: number, link: boolean) =>
+    request(`/owner/documents/${documentId}/assets/${assetId}`, { method: link ? "POST" : "DELETE" }),
+  dismissExtraction: (id: string) => request(`/owner/extractions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   listOwnerDocuments: () => request<OwnerDocument[]>("/owner/documents"),
   uploadDocument: (formData: FormData) =>
     request<{
@@ -203,6 +216,11 @@ export const api = {
 
   // Claimant Workflows, Summary & Privacy
   getMyClaimantAssets: () => request<ClaimantAssetRow[]>("/claimants/me/assets"),
+  getMyClaimantDocuments: () => request<ClaimantDocument[]>("/claimants/me/documents"),
+  uploadClaimProof: (workflowId: number, formData: FormData) =>
+    request(`/workflows/${workflowId}/documents`, { method: "POST", body: formData }),
+  deleteClaimProof: (workflowId: number, documentId: number) =>
+    request(`/workflows/${workflowId}/documents/${documentId}`, { method: "DELETE" }),
   getWorkflowDetail: (workflowId: number) => request<WorkflowDetail>(`/workflows/${workflowId}`),
   updateChecklistItem: (workflowId: number, itemId: number, status: "PENDING" | "COMPLETED") =>
     request(`/workflows/${workflowId}/checklist/${itemId}`, {

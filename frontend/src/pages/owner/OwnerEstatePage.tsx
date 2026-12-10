@@ -4,10 +4,13 @@ import { Link } from "react-router-dom";
 import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
-import type { OwnerAsset, OwnerEstateResponse } from "../../types";
+import type { OwnerAsset, OwnerDocument, OwnerEstateResponse, Person } from "../../types";
 import { humanLabel } from "../../utils/labels";
 
 import { ASSET_TYPES, AssetRegistrationForm } from "./AssetRegistrationForm";
+import { ClaimantHandoffPreview, type HandoffFixTab } from "./ClaimantHandoffPreview";
+import { OwnerAssetDocuments } from "./OwnerAssetDocuments";
+import { OwnerPersonCreator } from "./OwnerPersonCreator";
 import { EstateGraphView } from "./EstateGraphView";
 
 function getClaimRoutesForAsset(assetType: string): string[] {
@@ -17,10 +20,13 @@ function getClaimRoutesForAsset(assetType: string): string[] {
   return ["STATUTORY_NOMINEE", "JOINT_HOLDER", "LEGAL_HEIR"];
 }
 
-type AssetTab = "nominations" | "designations" | "ownership";
+type AssetTab = HandoffFixTab | "ownership";
 
 export function OwnerEstatePage() {
   const [data, setData] = useState<OwnerEstateResponse | null>(null);
+  const [documents, setDocuments] = useState<OwnerDocument[]>([]);
+  const [previewHandoff, setPreviewHandoff] = useState(false);
+  const [mutating, setMutating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -38,6 +44,7 @@ export function OwnerEstatePage() {
   // Inline edit asset state
   const [editingAssetId, setEditingAssetId] = useState<number | null>(null);
   const [editAssetType, setEditAssetType] = useState<string>("");
+  const [editHandoffNote, setEditHandoffNote] = useState("");
   const [editAccountMask, setEditAccountMask] = useState<string>("");
 
   // Sub-record forms (start blank so nothing looks pre-assigned)
@@ -55,10 +62,11 @@ export function OwnerEstatePage() {
 
   const loadEstate = async () => {
     try {
-      const res = await api.getOwnerEstate();
+      const [res, files] = await Promise.all([api.getOwnerEstate(), api.listOwnerDocuments()]);
       setData(res);
+      setDocuments(files);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load estate");
+      setError(err instanceof Error ? err.message : "Failed to load your assets");
     } finally {
       setLoading(false);
     }
@@ -84,7 +92,7 @@ export function OwnerEstatePage() {
       await loadEstate();
       setShowAddAsset(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Estate setup failed");
+      setError(err instanceof Error ? err.message : "Asset vault setup failed");
     } finally {
       setCreating(false);
     }
@@ -128,22 +136,59 @@ export function OwnerEstatePage() {
     setNotice("Asset saved. Next: add a nominee below, assign a claimant, and attach a supporting document.");
   };
 
+  const removeRecord = async (question: string, action: () => Promise<unknown>, feedback: string) => {
+    if (isFrozen || mutating || !window.confirm(question)) return;
+    setMutating(true);
+    setError(null);
+    try {
+      await action();
+      await loadEstate();
+      setNotice(feedback);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove the record.");
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handlePersonCreated = async (person: Person, tab: AssetTab) => {
+    await loadEstate();
+    const id = String(person.person_id);
+    if (tab === "nominations") setNomineePersonId(id);
+    if (tab === "designations") setClaimantPersonId(id);
+    if (tab === "ownership") setOwnerPersonId(id);
+    setShowAddForm(true);
+  };
+
+  const openHandoffFix = (assetId: number, tab: HandoffFixTab) => {
+    setPreviewHandoff(false);
+    setViewMode("list");
+    setSearchQuery("");
+    setReadinessFilter("all");
+    setExpandedAssetId(assetId);
+    switchTab(tab);
+    requestAnimationFrame(() => document.getElementById(`asset-${assetId}`)?.scrollIntoView({ block: "start" }));
+  };
+
   const startEdit = (asset: OwnerAsset) => {
     setEditingAssetId(asset.asset_id);
     setEditAssetType(asset.asset_type);
     setEditAccountMask(asset.account_mask);
+    setEditHandoffNote(asset.handoff_note || "");
   };
 
-  const handleSaveEdit = async (assetId: number) => {
+  const handleSaveEdit = async (asset: OwnerAsset) => {
     setError(null);
     setNotice(null);
     try {
-      await api.updateAsset(assetId, {
-        asset_type: editAssetType,
-        account_mask: editAccountMask.trim(),
+      const accountMask = editAccountMask.trim();
+      await api.updateAsset(asset.asset_id, {
+        asset_type: editAssetType !== asset.asset_type ? editAssetType : undefined,
+        account_mask: accountMask !== asset.account_mask ? accountMask : undefined,
+        handoff_note: editHandoffNote.trim() || null,
       });
       setEditingAssetId(null);
-      setNotice(`Updated asset #${assetId}.`);
+      setNotice(`Updated asset #${asset.asset_id}.`);
       await loadEstate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update asset");
@@ -231,19 +276,19 @@ export function OwnerEstatePage() {
   ).length ?? 0;
   const estateStatus = data?.estate?.status;
   const estateLabel = estateStatus === "DISPUTED" ? "Release blocked" : humanLabel(estateStatus);
-  const statusHint = estateStatus === "DISPUTED" ? "You can edit your estate."
-    : estateStatus === "ACTIVE" ? "Private to you until release" : "Estate changes are locked.";
+  const statusHint = estateStatus === "DISPUTED" ? "You can edit your asset vault."
+    : estateStatus === "ACTIVE" ? "Private to you until release" : "Asset vault changes are locked.";
 
   if (data && !data.estate) {
     return (
       <section className="card-ledger p-6 max-w-lg space-y-4">
-        <h1 className="text-2xl font-semibold">Set up your estate</h1>
+        <h1 className="text-2xl font-semibold">Set up your asset vault</h1>
         <p className="text-sm text-[#52525B]">
           Add an asset, link supporting documents, and choose who can see the asset after release.
         </p>
         <ErrorBanner message={error} onDismiss={() => setError(null)} />
         <button type="button" onClick={handleSetup} disabled={creating} className="btn-primary">
-          {creating ? "Setting up…" : "Set up my estate"}
+          {creating ? "Setting up…" : "Set up my asset vault"}
         </button>
       </section>
     );
@@ -257,7 +302,7 @@ export function OwnerEstatePage() {
             OWNER PORTAL
           </div>
           <div className="mt-1 flex items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">My Estate</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">My Assets</h1>
             {data?.estate && <StatusBadge status={estateStatus === "DISPUTED" ? "BLOCKED" : data.estate.status} />}
           </div>
           <p className="mt-1 text-xs text-[#71717A]">
@@ -265,26 +310,33 @@ export function OwnerEstatePage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={isFrozen}
-          aria-expanded={showAddAsset}
-          onClick={() => {
-            setNotice(null);
-            setShowAddAsset((v) => !v);
-          }}
-          className="btn-primary"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          {showAddAsset ? "Close Form" : "Register Asset"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-secondary" disabled={!data} onClick={() => setPreviewHandoff(true)}>
+            Preview Claimant View
+          </button>
+          <button
+            type="button"
+            disabled={isFrozen}
+            aria-expanded={showAddAsset}
+            onClick={() => {
+              setNotice(null);
+              setShowAddAsset((v) => !v);
+            }}
+            className="btn-primary"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {showAddAsset ? "Close Form" : "Register Asset"}
+          </button>
+        </div>
       </div>
+      {previewHandoff && data && <ClaimantHandoffPreview data={data} documents={documents}
+        onClose={() => setPreviewHandoff(false)} onFix={openHandoffFix} />}
 
       {data?.estate && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
           <div className="card-ledger p-4">
             <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-              Estate Status
+              Asset Vault Status
             </div>
             <div className="mt-1 text-base font-semibold text-[#09090B]">
               {estateLabel}
@@ -300,7 +352,7 @@ export function OwnerEstatePage() {
               {totalAssets}
             </div>
             <div className="mt-0.5 text-xs text-[#71717A]">
-              Accounts & policies in your estate vault
+              Accounts & policies in your asset vault
             </div>
           </div>
 
@@ -332,8 +384,8 @@ export function OwnerEstatePage() {
       {isFrozen && data?.estate && (
         <div className="mb-6 border-2 border-[#09090B] bg-[#F8F8F9] px-4 py-3 text-xs">
           {estateStatus === "PENDING_VERIFICATION"
-            ? "A release request is pending. Estate editing is paused."
-            : "This estate is read-only after release."}
+            ? "A release request is pending. Asset editing is paused."
+            : "This asset vault is read-only after release."}
         </div>
       )}
 
@@ -346,10 +398,10 @@ export function OwnerEstatePage() {
       )}
 
       {loading ? (
-        <div className="font-mono text-xs text-[#71717A]">LOADING ESTATE LEDGER...</div>
+        <div className="font-mono text-xs text-[#71717A]">LOADING ASSETS...</div>
       ) : !data || data.assets.length === 0 ? (
         <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
-          No assets registered in this estate yet. Click <strong>Register Asset</strong> above to add one.
+          No assets registered in this asset vault yet. Click <strong>Register Asset</strong> above to add one.
         </div>
       ) : (
         (() => {
@@ -449,7 +501,7 @@ export function OwnerEstatePage() {
             const remainingNomPct = Math.max(0, Math.round((100 - totalNomPct) * 100) / 100);
 
             return (
-              <div key={asset.asset_id} className="card-ledger overflow-hidden">
+              <div key={asset.asset_id} id={`asset-${asset.asset_id}`} className="card-ledger overflow-hidden">
                 {/* Clean Asset Row Header */}
                 <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4 hover:bg-[#F8F8F9]/60">
                   <button
@@ -498,6 +550,9 @@ export function OwnerEstatePage() {
                         Edit
                       </button>
                     )}
+                    <button type="button" className="btn-ghost text-xs text-red-700" disabled={isFrozen || mutating}
+                      onClick={() => removeRecord("Delete this asset and its assignments? Linked files will stay in your vault.",
+                        () => api.deleteAsset(asset.asset_id), "Asset deleted.")}>Delete asset</button>
                   </div>
                 </div>
 
@@ -524,7 +579,7 @@ export function OwnerEstatePage() {
                 )}
 
                 {/* Inline Edit Bar */}
-                {isEditing && (
+                {isEditing && !isFrozen && (
                   <div className="px-5 py-3 bg-[#F8F8F9] border-t border-[#E4E4E7] flex flex-wrap items-end gap-3">
                     <div>
                       <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
@@ -553,9 +608,13 @@ export function OwnerEstatePage() {
                         className="input-ledger font-mono text-xs py-1.5"
                       />
                     </div>
+                    <label className="block w-full text-xs">Handoff Instructions
+                      <textarea className="input-ledger mt-1" rows={3} maxLength={1000}
+                        value={editHandoffNote} onChange={(event) => setEditHandoffNote(event.target.value)} />
+                    </label>
                     <button
                       type="button"
-                      onClick={() => handleSaveEdit(asset.asset_id)}
+                      onClick={() => handleSaveEdit(asset)}
                       className="btn-primary py-1.5"
                     >
                       <Check className="h-3.5 w-3.5" />
@@ -575,6 +634,15 @@ export function OwnerEstatePage() {
                 {/* Focused Tabbed Asset Detail Panel */}
                 {isExpanded && (
                   <div className="border-t border-[#E4E4E7] bg-[#FAFAFA]">
+                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-zinc-200 px-5 py-3">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-semibold">Handoff Instructions</h3>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-xs text-zinc-600">
+                          {asset.handoff_note || "No instructions recorded."}
+                        </p>
+                      </div>
+                      {!isFrozen && !isEditing && <button type="button" className="btn-secondary text-xs" onClick={() => startEdit(asset)}>Edit instructions</button>}
+                    </div>
                     {/* Tab Strip */}
                     <div className="flex border-b border-[#E4E4E7] bg-white px-5 gap-6 overflow-x-auto">
                       <button
@@ -615,10 +683,20 @@ export function OwnerEstatePage() {
                         <Users className="h-3.5 w-3.5" />
                         Ownership ({totalOwnPct}%)
                       </button>
+                      <button type="button" onClick={() => switchTab("documents")}
+                        className={`whitespace-nowrap border-b-2 py-3 font-mono text-xs uppercase ${activeTab === "documents" ? "border-zinc-950 font-semibold" : "border-transparent text-zinc-600"}`}>
+                        Documents ({documents.filter((file) => file.asset_ids.includes(asset.asset_id)).length})
+                      </button>
                     </div>
 
                     {/* Tab Body */}
-                    <div className="p-5">
+                    <div className="p-5 space-y-3">
+                      {activeTab === "documents" ? (
+                        <OwnerAssetDocuments key={asset.asset_id} asset={asset} documents={documents} frozen={isFrozen} onChange={loadEstate} />
+                      ) : !isFrozen && (
+                        <OwnerPersonCreator key={`${asset.asset_id}-${activeTab}`} requireLogin={activeTab === "designations"}
+                          onCreated={(person) => handlePersonCreated(person, activeTab)} />
+                      )}
                       {/* TAB 1: NOMINATIONS */}
                       {activeTab === "nominations" && (
                         <div className="space-y-4 max-w-2xl">
@@ -681,15 +759,17 @@ export function OwnerEstatePage() {
                                       </div>
                                     )}
                                   </div>
-                                  <span className="font-mono font-semibold tabular-nums text-sm">
-                                    {n.allocation_pct}%
-                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono font-semibold tabular-nums text-sm">{n.allocation_pct}%</span>
+                                    <button type="button" className="btn-ghost text-xs text-red-700" disabled={isFrozen || mutating}
+                                      onClick={() => removeRecord("Remove this nomination?", () => api.removeNomination(asset.asset_id, n.nominee_person_id), "Removed nomination.")}>Remove</button>
+                                  </div>
                                 </li>
                               ))}
                             </ul>
                           )}
 
-                          {showAddForm && (() => {
+                          {showAddForm && !isFrozen && (() => {
                             const eligibleNominees = data.people.filter(
                               (p) => p.person_id !== data.estate?.owner_person_id
                             );
@@ -860,7 +940,7 @@ export function OwnerEstatePage() {
                             </ul>
                           )}
 
-                          {showAddForm && (
+                          {showAddForm && !isFrozen && (
                             <form
                               onSubmit={(e) => handleAddDesignation(e, asset.asset_id)}
                               className="bg-white border border-[#09090B] p-4 space-y-3"
@@ -959,15 +1039,17 @@ export function OwnerEstatePage() {
                                   <span className="font-medium text-[#09090B]">
                                     {o.display_name || o.person_name || `Person #${o.person_id}`}
                                   </span>
-                                  <span className="font-mono font-semibold tabular-nums text-sm">
-                                    {o.ownership_share}%
-                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono font-semibold tabular-nums text-sm">{o.ownership_share}%</span>
+                                    <button type="button" className="btn-ghost text-xs text-red-700" disabled={isFrozen || mutating}
+                                      onClick={() => removeRecord("Remove this ownership share?", () => api.removeOwnership(asset.asset_id, o.person_id), "Removed ownership share.")}>Remove</button>
+                                  </div>
                                 </li>
                               ))}
                             </ul>
                           )}
 
-                          {showAddForm && (
+                          {showAddForm && !isFrozen && (
                             <form
                               onSubmit={(e) => handleAddOwnership(e, asset.asset_id)}
                               className="bg-white border border-[#09090B] p-4 space-y-3"

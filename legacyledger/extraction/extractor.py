@@ -159,7 +159,7 @@ def check_death_certificate(file_bytes: bytes, filename: str, expected_owner_nam
         text, re.IGNORECASE | re.MULTILINE,
     )
     if not names or {_normalized_name(name.strip()) for name in names} != {_normalized_name(expected_owner_name)}:
-        return False, "The deceased-name field could not be matched to the estate owner."
+        return False, "The deceased-name field could not be matched to the asset owner."
 
     registration_id = re.search(
         r"\b(?:certificate|registration|certificate\s+registration)\s*(?:no\.?|number|#)[ \t]*[:\-]?[ \t]*([A-Z0-9][A-Z0-9/\-]{2,})",

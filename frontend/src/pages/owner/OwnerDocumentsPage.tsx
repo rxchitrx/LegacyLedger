@@ -1,7 +1,9 @@
+import { InstitutionCreator } from "./InstitutionCreator";
+import { DocumentActions } from "../../components/DocumentPreviewModal";
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Download, Trash2, Upload } from "lucide-react";
+import { CheckCircle2, Trash2, Upload } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import { api, downloadDocument } from "../../api/client";
+import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { humanLabel } from "../../utils/labels";
@@ -91,6 +93,7 @@ export function OwnerDocumentsPage() {
     return assetId > 0 ? [assetId] : [];
   });
   const [file, setFile] = useState<File | null>(null);
+  const [editable, setEditable] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -103,6 +106,7 @@ export function OwnerDocumentsPage() {
       ]);
       setDocs(docList);
       setAssets(estateRes.assets);
+      setEditable(Boolean(estateRes.estate?.can_edit));
       setInstitutions(estateRes.institutions);
       setCandidates(extList);
       const nextDrafts: Record<string, DraftForm> = {};
@@ -119,6 +123,8 @@ export function OwnerDocumentsPage() {
 
   useEffect(() => {
     loadData();
+    window.addEventListener(OWNER_RELEASE_VETOED, loadData);
+    return () => window.removeEventListener(OWNER_RELEASE_VETOED, loadData);
   }, []);
 
   const toggleAsset = (assetId: number) => {
@@ -168,7 +174,7 @@ export function OwnerDocumentsPage() {
         asset_type: draft.asset_type,
         raw_identifier: draft.raw_identifier.trim(),
       });
-      setNotice("Asset saved to your estate.");
+      setNotice("Asset saved to your asset vault.");
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Confirmation failed");
@@ -177,12 +183,17 @@ export function OwnerDocumentsPage() {
     }
   };
 
-  const handleDownload = async (doc: OwnerDocument) => {
+  const dismiss = async (id: string) => {
+    setBusyId(id);
     setError(null);
     try {
-      await downloadDocument(doc.document_id, doc.filename || undefined);
+      await api.dismissExtraction(id);
+      setCandidates((current) => current.filter((candidate) => candidate.extraction_id !== id));
+      setNotice("Import dismissed. The encrypted file is still in your vault.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Download failed");
+      setError(err instanceof Error ? err.message : "Could not dismiss the import.");
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -231,7 +242,7 @@ export function OwnerDocumentsPage() {
                 Review Detected Accounts ({candidates.length})
               </h2>
               <p className="text-xs text-[#71717A]">
-                Confirm the details read from your uploaded file, then click Save to Estate.
+                Confirm the details read from your uploaded file, then click Save to My Assets.
               </p>
             </div>
           </div>
@@ -245,7 +256,11 @@ export function OwnerDocumentsPage() {
                   <div className="text-xs font-semibold text-[#09090B]">
                     Detected Account Details
                   </div>
-                  <StatusBadge status={cand.status} />
+                  <div className="flex items-center gap-2">
+                    <StatusBadge status={cand.status} />
+                    <button className="btn-secondary text-xs" type="button" disabled={!editable || busyId === cand.extraction_id}
+                      onClick={() => dismiss(cand.extraction_id)}>Dismiss</button>
+                  </div>
                 </div>
 
                 <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -279,7 +294,7 @@ export function OwnerDocumentsPage() {
                   {draft && (
                     <form onSubmit={(e) => handleConfirm(e, cand.extraction_id)} className="space-y-3">
                       <div className="font-mono text-[11px] uppercase tracking-wider text-[#52525B]">
-                        Confirm Details to Save to Your Estate
+                        Confirm Details to Save to Your Assets
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
@@ -300,6 +315,11 @@ export function OwnerDocumentsPage() {
                               </option>
                             ))}
                           </select>
+                          <InstitutionCreator disabled={!editable || busyId === cand.extraction_id} onCreated={(item) => {
+                            setInstitutions((current) => current.some((old) => old.institution_id === item.institution_id)
+                              ? current : [...current, item]);
+                            setDrafts((current) => ({ ...current, [cand.extraction_id]: { ...current[cand.extraction_id], institution_id: String(item.institution_id) } }));
+                          }} />
                         </div>
                         <div>
                           <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
@@ -340,9 +360,9 @@ export function OwnerDocumentsPage() {
                           Enter the full unmasked number from your original document (not XXXX-…).
                         </p>
                       </div>
-                      <button type="submit" disabled={busyId === cand.extraction_id} className="btn-primary w-full">
+                      <button type="submit" disabled={!editable || busyId === cand.extraction_id} className="btn-primary w-full">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        {busyId === cand.extraction_id ? "SAVING TO ESTATE..." : "CONFIRM & SAVE TO ESTATE"}
+                        {busyId === cand.extraction_id ? "SAVING TO MY ASSETS..." : "CONFIRM & SAVE TO MY ASSETS"}
                       </button>
                     </form>
                   )}
@@ -415,7 +435,7 @@ export function OwnerDocumentsPage() {
             </div>
           )}
 
-          <button type="submit" disabled={uploading || !file} className="btn-primary w-full">
+          <button type="submit" disabled={!editable || uploading || !file} className="btn-primary w-full">
             <Upload className="h-3.5 w-3.5" />
             {uploading ? "ENCRYPTING & SCANNING..." : "UPLOAD & SCAN STATEMENT"}
           </button>
@@ -468,10 +488,8 @@ export function OwnerDocumentsPage() {
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="inline-flex items-center gap-1">
-                          <button type="button" onClick={() => handleDownload(doc)} className="btn-ghost" title="Decrypt & Download">
-                            <Download className="h-3.5 w-3.5" />
-                          </button>
-                          <button type="button" onClick={() => handleDelete(doc.document_id)} className="btn-ghost" title="Delete Document">
+                          <DocumentActions file={{ ...doc, source_kind: "OWNER_VAULT" }} />
+                          <button type="button" disabled={!editable} onClick={() => handleDelete(doc.document_id)} className="btn-ghost" title="Delete Document">
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>

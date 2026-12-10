@@ -1,7 +1,10 @@
+import { BranchClaimPacket, OwnershipAndNominations } from "./BranchClaimPacket";
+import { ClaimWorkflowDocuments } from "./ClaimWorkflowDocuments";
+import { releaseDate } from "../../components/DocumentPreviewModal";
 import React, { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, CheckSquare, Download, ExternalLink, Lock, Square } from "lucide-react";
-import { api, downloadDocument } from "../../api/client";
+import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { StepBar } from "../../components/StepBar";
@@ -75,7 +78,11 @@ export function ClaimantWorkflowPage() {
   const [submittingNote, setSubmittingNote] = useState(false);
 
   const loadWorkflow = async () => {
-    if (!numericId) return;
+    if (!numericId) {
+      setDetail(null);
+      setLoading(false);
+      return;
+    }
     try {
       const res = await api.getWorkflowDetail(numericId);
       setDetail(res);
@@ -83,6 +90,7 @@ export function ClaimantWorkflowPage() {
         res.allowed_transitions.includes(current) ? current : res.allowed_transitions[0] ?? ""
       );
     } catch (err) {
+      setDetail(null);
       setError(err instanceof Error ? err.message : "Failed to load claim");
     } finally {
       setLoading(false);
@@ -140,15 +148,6 @@ export function ClaimantWorkflowPage() {
     }
   };
 
-  const handleDownload = async (documentId: number, filename: string) => {
-    setError(null);
-    try {
-      await downloadDocument(documentId, filename);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Document download failed");
-    }
-  };
-
   if (loading) {
     return <div className="font-mono text-xs text-[#71717A]">LOADING CLAIM...</div>;
   }
@@ -200,8 +199,10 @@ export function ClaimantWorkflowPage() {
                 {detail.account_mask}
                 {detail.claim_route && ` · ${humanLabel(detail.claim_route)}`}
               </div>
+              <p className="mt-2 text-sm text-zinc-600">From {detail.owner_name} · Released {releaseDate(detail.released_at)}</p>
             </div>
 
+            <button type="button" onClick={() => window.print()} className="btn-secondary text-xs">Print Claim Packet</button>
             {officialForm && (
               <a
                 href={officialForm.url}
@@ -214,6 +215,18 @@ export function ClaimantWorkflowPage() {
               </a>
             )}
           </div>
+
+          <BranchClaimPacket detail={detail} />
+          {detail.handoff_note && (
+            <section className="mb-4 border border-emerald-200 bg-emerald-50 p-4">
+              <h2 className="font-semibold">Handoff Instructions</h2>
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm">{detail.handoff_note}</p>
+            </section>
+          )}
+          <section className="card-ledger mb-6 p-4">
+            <h2 className="mb-2 font-semibold">Ownership &amp; Nominations</h2>
+            <div className="grid gap-3 text-sm sm:grid-cols-2"><OwnershipAndNominations detail={detail} /></div>
+          </section>
 
           <section className="card-ledger p-4 mb-6 space-y-3 text-sm">
             {detail.status === "SUBMITTED_TO_INSTITUTION" ? (
@@ -405,40 +418,7 @@ export function ClaimantWorkflowPage() {
 
             {/* Right column: Documents + Branch Notes + Activity */}
             <div className="space-y-6">
-              <div className="card-ledger overflow-hidden">
-                <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-xs uppercase tracking-wider font-semibold">
-                  Released Documents ({detail.documents.length})
-                </div>
-                {detail.documents.length === 0 ? (
-                  <div className="p-4 text-xs text-[#71717A]">
-                    No documents linked to this account.
-                  </div>
-                ) : (
-                  <ul className="divide-y divide-[#E4E4E7]">
-                    {detail.documents.map((doc) => (
-                      <li
-                        key={doc.document_id}
-                        className="px-4 py-3 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium truncate">{doc.filename}</div>
-                          <div className="font-mono text-[10px] text-[#71717A]">
-                            {humanLabel(doc.document_type)}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDownload(doc.document_id, doc.filename)}
-                          className="btn-secondary py-1 px-2.5 shrink-0"
-                          title="Download document"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              <ClaimWorkflowDocuments key={detail.workflow_id} detail={detail} onChange={loadWorkflow} />
 
               <div className="card-ledger p-4 space-y-3">
                 <div>

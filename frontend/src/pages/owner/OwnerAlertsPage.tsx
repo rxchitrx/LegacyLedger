@@ -1,3 +1,4 @@
+import { DocumentActions } from "../../components/DocumentPreviewModal";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
@@ -12,7 +13,7 @@ const RELEASE_STEPS = [
   { label: "Certificate Filed", hint: "Claimant uploads proof" },
   { label: "Automated Check", hint: "Readability & owner name" },
   { label: "2-Min Veto Window", hint: "Owner can cancel" },
-  { label: "Released / Vetoed", hint: "Final estate outcome" },
+  { label: "Released / Vetoed", hint: "Final release outcome" },
 ];
 
 function formatRemaining(deadlineIso: string | null, nowMs: number): string | null {
@@ -80,7 +81,7 @@ export function OwnerAlertsPage() {
     setNotice(null);
     try {
       await api.vetoReleaseRequest(requestId);
-      setNotice("Release blocked. You can edit your estate again.");
+      setNotice("Release blocked. You can edit your asset vault again.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to exercise veto");
     } finally {
@@ -94,10 +95,10 @@ export function OwnerAlertsPage() {
     setNotice(null);
     try {
       await api.reactivateEstate();
-      setNotice("Estate restored to Active. Future release requests can be filed when needed.");
+      setNotice("Asset vault restored to Active. Future release requests can be filed when needed.");
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reactivate estate");
+      setError(err instanceof Error ? err.message : "Failed to reactivate the asset vault");
     } finally {
       setReactivating(false);
     }
@@ -110,18 +111,18 @@ export function OwnerAlertsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          ESTATE SAFETY &amp; RELEASE
+          ASSET SAFETY &amp; RELEASE
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Estate Release</h1>
+        <h1 className="text-2xl font-semibold tracking-tight mt-1">Asset Release</h1>
         <p className="mt-1 text-xs text-[#71717A]">
-          If someone submits a death certificate for your estate, you’ll be alerted here with a 2-minute window to block it.
+          If someone submits a death certificate for your asset vault, you’ll be alerted here with a 2-minute window to block it.
         </p>
       </div>
 
       {estateStatus === "DISPUTED" ? (
         <div className="card-ledger p-4 mb-6 flex flex-wrap items-center justify-between gap-4 text-sm">
           <div>
-            <strong>Release blocked.</strong> The veto window is closed and you can edit your estate. Restore Active status whenever you want future claims to be eligible again.
+            <strong>Release blocked.</strong> The veto window is closed and you can edit your asset vault. Restore Active status whenever you want future claims to be eligible again.
           </div>
           <button
             type="button"
@@ -149,11 +150,11 @@ export function OwnerAlertsPage() {
           {/* Active & Historical Release Requests */}
           <div>
             <h2 className="font-mono text-xs uppercase tracking-wider font-semibold mb-3">
-              Release Requests Against Your Estate ({alerts.length})
+              Release Requests Against Your Assets ({alerts.length})
             </h2>
             {alerts.length === 0 ? (
               <div className="card-ledger p-6 text-sm text-[#71717A]">
-                Your estate is active and private. No release requests have been filed.
+                Your asset vault is active and private. No release requests have been filed.
               </div>
             ) : (
               <div className="space-y-4">
@@ -190,6 +191,16 @@ export function OwnerAlertsPage() {
                         )}
                       </div>
 
+                      <div className="space-y-2 border-b border-zinc-200 px-5 py-3 text-sm">
+                        <p className="break-all font-medium">{alert.certificate_filename || "Death certificate"}</p>
+                        {alert.check_reason && <p className="text-xs text-zinc-600">{alert.check_reason}</p>}
+                        <DocumentActions previewLabel="Preview Certificate" file={{
+                          document_id: alert.certificate_document_id, filename: alert.certificate_filename,
+                          document_type: "DEATH_CERTIFICATE", source_kind: "RELEASE_CERTIFICATE",
+                          uploader_name: alert.claimant_name,
+                          released_at: alert.status === "APPROVED" ? alert.veto_deadline_at : null,
+                        }} />
+                      </div>
                       <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                         <div className="space-y-2">
                           <div className="flex justify-between border-b border-[#E4E4E7] pb-1.5">
@@ -234,7 +245,7 @@ export function OwnerAlertsPage() {
             )}
           </div>
 
-          {/* Merged Estate Release Summary Table */}
+          {/* Merged Asset Release Summary Table */}
           {summary && summary.items.length > 0 && (
             <div>
               <h2 className="font-mono text-xs uppercase tracking-wider font-semibold mb-3">
@@ -289,12 +300,12 @@ export function OwnerAlertsPage() {
             </div>
           )}
 
-          {/* Compact Recent Estate Activity Timeline */}
+          {/* Compact Recent Asset Activity Timeline */}
           {recentEvents.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-mono text-xs uppercase tracking-wider font-semibold">
-                  Recent Estate Activity
+                  Recent Asset Activity
                 </h2>
                 <Link to="/owner/privacy" className="font-mono text-[11px] underline text-[#52525B] hover:text-[#09090B]">
                   Full audit log

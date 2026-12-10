@@ -14,7 +14,7 @@ const ASSET_CLASSES = [
 ];
 
 const STARTER_QUESTIONS = [
-  "What is missing on my estate or claims right now?",
+  "What is missing on my assets or claims right now?",
   "What documents are needed for a bank account nominee claim?",
   "How long does a bank have to settle a deceased claim?",
   "How does mutual fund transmission work for a minor nominee?",
@@ -290,7 +290,7 @@ export function GuidanceChatDrawer() {
             {messages.length === 0 ? (
               <div className="space-y-3">
                 <p className="text-xs text-[#52525B] leading-relaxed">
-                  Ask anything about your estate, claim checklists, Indian bank/SEBI/IRDAI rules, or general questions — grounded in PostgreSQL <code className="font-mono">pgvector</code> and live web search.
+                  Ask anything about your asset vault, claim checklists, Indian bank/SEBI/IRDAI rules, or release status — grounded in PostgreSQL <code className="font-mono">pgvector</code> and live web search.
                 </p>
                 <div className="space-y-1.5">
                   <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
@@ -403,7 +403,7 @@ export function GuidanceChatDrawer() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about your estate, claim rules, or anything…"
+              placeholder="Ask about your asset vault, claim rules, or release status…"
               maxLength={500}
               className="input-ledger text-xs py-2 flex-1"
             />

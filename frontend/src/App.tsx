@@ -9,6 +9,7 @@ import { OwnerEstatePage } from "./pages/owner/OwnerEstatePage";
 import { OwnerDocumentsPage } from "./pages/owner/OwnerDocumentsPage";
 import { OwnerExtractionsPage } from "./pages/owner/OwnerExtractionsPage";
 import { OwnerAlertsPage } from "./pages/owner/OwnerAlertsPage";
+import { ClaimantDocumentsPage } from "./pages/claimant/ClaimantDocumentsPage";
 import { ClaimantAssetsPage } from "./pages/claimant/ClaimantAssetsPage";
 import { ClaimantWorkflowPage } from "./pages/claimant/ClaimantWorkflowPage";
 import { ClaimantReleaseRequestsPage } from "./pages/claimant/ClaimantReleaseRequestsPage";
@@ -73,6 +74,7 @@ export function App() {
           >
             <Route index element={<Navigate to="assets" replace />} />
             <Route path="assets" element={<ClaimantAssetsPage />} />
+            <Route path="documents" element={<ClaimantDocumentsPage />} />
             <Route path="workflows/:workflowId" element={<ClaimantWorkflowPage />} />
             <Route path="release-requests" element={<ClaimantReleaseRequestsPage />} />
             <Route path="guidance" element={<ClaimantGuidancePage />} />

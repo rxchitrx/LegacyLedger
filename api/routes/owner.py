@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr, field_validator
 import psycopg
 import re
+
+from psycopg import sql
 
 from legacyledger.auth import get_current_user
 from legacyledger.estate import EDITABLE_ESTATE_STATUSES, lock_editable_estate, require_estate_assets
@@ -24,15 +26,34 @@ def _mask_identifier(raw: str) -> str:
     return f"XXXX-XXXX-{cleaned[-4:]}"
 
 
+def _clean_optional_note(value):
+    if not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    return cleaned or None
+
+
 class AssetCreateIn(BaseModel):
+    handoff_note: str | None = Field(None, max_length=1000)
     institution_id: int
     asset_type: str = Field(..., min_length=2)
     raw_identifier: str = Field(..., min_length=4, description="Masked on display; hashed via pgcrypto HMAC-SHA-256")
 
+    @field_validator("handoff_note", mode="before")
+    @classmethod
+    def clean_handoff_note(cls, value):
+        return _clean_optional_note(value)
+
 
 class AssetUpdateIn(BaseModel):
+    handoff_note: str | None = Field(None, max_length=1000)
     asset_type: str | None = None
     account_mask: str | None = None
+
+    @field_validator("handoff_note", mode="before")
+    @classmethod
+    def clean_handoff_note(cls, value):
+        return _clean_optional_note(value)
 
 
 class OwnershipShareIn(BaseModel):
@@ -93,7 +114,7 @@ def get_owner_estate(user: dict = Depends(_require_owner)):
         cur.execute(
             """
             SELECT a.asset_id, a.estate_id, a.institution_id, i.name AS institution_name,
-                   a.asset_type, a.account_mask, a.documentation_status,
+                   a.asset_type, a.account_mask, a.documentation_status, a.handoff_note,
                    EXISTS (SELECT 1 FROM document_asset da WHERE da.asset_id = a.asset_id) AS has_documents,
                    EXISTS (SELECT 1 FROM designation d WHERE d.asset_id = a.asset_id) AS has_claimant,
                    EXISTS (
@@ -168,8 +189,9 @@ def get_owner_estate(user: dict = Depends(_require_owner)):
         cur.execute("""
             SELECT p.person_id, p.display_name, a.role
             FROM person p LEFT JOIN account a USING (account_id)
+            WHERE p.created_by_owner_id IS NULL OR p.created_by_owner_id = %s
             ORDER BY p.display_name
-        """)
+        """, (user["person_id"],))
         people = _rows_to_dicts(cur)
 
         return {
@@ -195,18 +217,18 @@ def create_asset(payload: AssetCreateIn, user: dict = Depends(_require_owner)):
 
             cur.execute(
                 """
-                INSERT INTO asset (estate_id, institution_id, asset_type, account_mask, identifier_hash, documentation_status)
-                VALUES (%s, %s, %s, %s, encode(hmac(%s, %s, 'sha256'), 'hex'), 'INCOMPLETE_DOCUMENTATION')
+                INSERT INTO asset (estate_id, institution_id, asset_type, account_mask, identifier_hash, documentation_status, handoff_note)
+                VALUES (%s, %s, %s, %s, encode(hmac(%s, %s, 'sha256'), 'hex'), 'INCOMPLETE_DOCUMENTATION', %s)
                 RETURNING asset_id, account_mask;
                 """,
-                (estate_id, payload.institution_id, payload.asset_type, mask, identifier, HMAC_KEY),
+                (estate_id, payload.institution_id, payload.asset_type, mask, identifier, HMAC_KEY, payload.handoff_note),
             )
             asset_id, saved_mask = cur.fetchone()
             write_audit(cur, "ASSET_CREATED", make_actor_ref(user["account_id"]), "ASSET", str(asset_id))
             conn.commit()
         return {"status": "created", "asset_id": asset_id, "account_mask": saved_mask}
     except psycopg.Error as exc:
-        raise HTTPException(status_code=400, detail=str(exc).strip())
+        raise HTTPException(status_code=400, detail=exc.diag.message_primary or "The asset change could not be saved.")
 
 
 @router.patch("/assets/{asset_id}")
@@ -241,16 +263,31 @@ def update_asset(asset_id: int, payload: AssetUpdateIn, user: dict = Depends(_re
                 """
                 UPDATE asset
                 SET asset_type = COALESCE(%s, asset_type),
-                    account_mask = COALESCE(%s, account_mask)
+                    account_mask = COALESCE(%s, account_mask),
+                    handoff_note = CASE WHEN %s THEN %s ELSE handoff_note END
                 WHERE asset_id = %s;
                 """,
-                (payload.asset_type, payload.account_mask, asset_id),
+                (payload.asset_type, payload.account_mask, "handoff_note" in payload.model_fields_set,
+                 payload.handoff_note, asset_id),
             )
             write_audit(cur, "ASSET_UPDATED", make_actor_ref(user["account_id"]), "ASSET", str(asset_id))
             conn.commit()
         return {"status": "updated", "asset_id": asset_id}
     except psycopg.Error as exc:
-        raise HTTPException(status_code=400, detail=str(exc).strip())
+        raise HTTPException(status_code=400, detail=exc.diag.message_primary or "The asset change could not be saved.")
+
+
+def _require_available_people(cur, owner_id: int, *person_ids: int | None):
+    ids = {person_id for person_id in person_ids if person_id is not None}
+    cur.execute(
+        """
+        SELECT person_id FROM person WHERE person_id = ANY(%s)
+          AND (created_by_owner_id IS NULL OR created_by_owner_id = %s)
+        """,
+        (list(ids), owner_id),
+    )
+    if {row[0] for row in cur.fetchall()} != ids:
+        raise HTTPException(status_code=404, detail="One or more people were not found in your asset vault.")
 
 
 @router.post("/assets/{asset_id}/ownership")
@@ -259,6 +296,7 @@ def add_ownership_share(asset_id: int, payload: OwnershipShareIn, user: dict = D
         with get_pg_conn() as conn, conn.cursor() as cur:
             estate_id = lock_editable_estate(cur, user["person_id"])
             require_estate_assets(cur, estate_id, [asset_id])
+            _require_available_people(cur, user["person_id"], payload.person_id)
             cur.execute(
                 """
                 INSERT INTO ownership_share (asset_id, person_id, ownership_share)
@@ -270,7 +308,7 @@ def add_ownership_share(asset_id: int, payload: OwnershipShareIn, user: dict = D
             conn.commit()
         return {"status": "created", "asset_id": asset_id, "ownership": payload.model_dump()}
     except psycopg.Error as exc:
-        raise HTTPException(status_code=400, detail=str(exc).strip())
+        raise HTTPException(status_code=400, detail=exc.diag.message_primary or "The asset change could not be saved.")
 
 
 @router.post("/assets/{asset_id}/nominations")
@@ -279,6 +317,7 @@ def add_nomination(asset_id: int, payload: NominationIn, user: dict = Depends(_r
         with get_pg_conn() as conn, conn.cursor() as cur:
             estate_id = lock_editable_estate(cur, user["person_id"])
             require_estate_assets(cur, estate_id, [asset_id])
+            _require_available_people(cur, user["person_id"], payload.nominee_person_id, payload.appointee_person_id)
             cur.execute(
                 """
                 INSERT INTO nomination (asset_id, nominee_person_id, appointee_person_id, allocation_pct, is_minor)
@@ -299,7 +338,7 @@ def add_nomination(asset_id: int, payload: NominationIn, user: dict = Depends(_r
             conn.commit()
         return {"status": "created", "asset_id": asset_id, "nomination": payload.model_dump()}
     except psycopg.Error as exc:
-        raise HTTPException(status_code=400, detail=str(exc).strip())
+        raise HTTPException(status_code=400, detail=exc.diag.message_primary or "The asset change could not be saved.")
 
 
 @router.post("/assets/{asset_id}/designations")
@@ -308,6 +347,7 @@ def add_designation(asset_id: int, payload: DesignationIn, user: dict = Depends(
         with get_pg_conn() as conn, conn.cursor() as cur:
             estate_id = lock_editable_estate(cur, user["person_id"])
             require_estate_assets(cur, estate_id, [asset_id])
+            _require_available_people(cur, user["person_id"], payload.claimant_person_id)
             cur.execute(
                 "SELECT 1 FROM person p JOIN account a USING (account_id) "
                 "WHERE p.person_id = %s AND a.role = 'CLAIMANT'",
@@ -336,7 +376,7 @@ def add_designation(asset_id: int, payload: DesignationIn, user: dict = Depends(
             conn.commit()
         return {"status": "created", "asset_id": asset_id, "designation": payload.model_dump()}
     except psycopg.Error as exc:
-        raise HTTPException(status_code=400, detail=str(exc).strip())
+        raise HTTPException(status_code=400, detail=exc.diag.message_primary or "The asset change could not be saved.")
 
 
 @router.delete("/assets/{asset_id}/designations/{claimant_id}")
@@ -351,18 +391,139 @@ def remove_designation(asset_id: int, claimant_id: int, user: dict = Depends(_re
         if cur.rowcount:
             actor = make_actor_ref(user["account_id"])
             write_audit(cur, "DESIGNATION_REMOVED", actor, "ASSET", str(asset_id))
+            _supersede_unassigned_requests(cur, estate_id, actor)
+    return {"status": "removed"}
+
+
+def _supersede_unassigned_requests(cur, estate_id: int, actor: str):
+    cur.execute(
+        """
+        UPDATE release_request r SET status = 'SUPERSEDED'
+        WHERE r.estate_id = %s AND r.status = 'PENDING'
+          AND NOT EXISTS (
+              SELECT 1 FROM designation d JOIN asset a USING (asset_id)
+              WHERE a.estate_id = r.estate_id AND d.claimant_person_id = r.claimant_person_id
+          )
+        RETURNING request_id
+        """,
+        (estate_id,),
+    )
+    for (request_id,) in cur.fetchall():
+        write_audit(cur, "RELEASE_REQUEST_SUPERSEDED", actor, "RELEASE_REQUEST", str(request_id))
+
+
+@router.delete("/assets/{asset_id}")
+def delete_asset(asset_id: int, user: dict = Depends(_require_owner)):
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        estate_id = lock_editable_estate(cur, user["person_id"])
+        require_estate_assets(cur, estate_id, [asset_id])
+        cur.execute("SELECT 1 FROM asset_release_notice WHERE asset_id = %s", (asset_id,))
+        if cur.fetchone():
+            raise HTTPException(status_code=409, detail="This asset has release history and cannot be deleted.")
+        for table in ("document_asset", "nomination", "ownership_share", "designation", "asset"):
+            cur.execute(sql.SQL("DELETE FROM {} WHERE asset_id = %s").format(sql.Identifier(table)), (asset_id,))
+        actor = make_actor_ref(user["account_id"])
+        _supersede_unassigned_requests(cur, estate_id, actor)
+        write_audit(cur, "ASSET_DELETED", actor, "ASSET", str(asset_id))
+    return {"status": "deleted", "asset_id": asset_id}
+
+
+def _remove_asset_person(asset_id, person_id, table, column, action, user):
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        estate_id = lock_editable_estate(cur, user["person_id"])
+        require_estate_assets(cur, estate_id, [asset_id])
+        cur.execute(
+            sql.SQL("DELETE FROM {} WHERE asset_id = %s AND {} = %s").format(
+                sql.Identifier(table), sql.Identifier(column),
+            ),
+            (asset_id, person_id),
+        )
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="This person is not on the asset record.")
+        write_audit(cur, action, make_actor_ref(user["account_id"]), "ASSET", str(asset_id))
+    return {"status": "removed"}
+
+
+@router.delete("/assets/{asset_id}/nominations/{nominee_person_id}")
+def remove_nomination(asset_id: int, nominee_person_id: int, user: dict = Depends(_require_owner)):
+    return _remove_asset_person(asset_id, nominee_person_id, "nomination", "nominee_person_id", "NOMINATION_REMOVED", user)
+
+
+@router.delete("/assets/{asset_id}/ownership/{person_id}")
+def remove_ownership(asset_id: int, person_id: int, user: dict = Depends(_require_owner)):
+    return _remove_asset_person(asset_id, person_id, "ownership_share", "person_id", "OWNERSHIP_SHARE_REMOVED", user)
+
+
+class InstitutionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class PersonIn(BaseModel):
+    display_name: str = Field(min_length=1, max_length=120)
+    create_claimant_account: bool = False
+    username: str | None = Field(None, max_length=100)
+    password: SecretStr | None = None
+
+    @field_validator("display_name", "username", mode="before")
+    @classmethod
+    def strip_names(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+@router.post("/institutions")
+def create_institution(payload: InstitutionIn, user: dict = Depends(_require_owner)):
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        lock_editable_estate(cur, user["person_id"])
+        # Serialize case variants across different owners without changing existing institution IDs.
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(lower(%s), 17320))", (payload.name,))
+        cur.execute(
+            "SELECT institution_id, name FROM institution WHERE lower(name) = lower(%s) ORDER BY institution_id LIMIT 1",
+            (payload.name,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            cur.execute("INSERT INTO institution (name) VALUES (%s) RETURNING institution_id, name", (payload.name,))
+            row = cur.fetchone()
+            write_audit(cur, "INSTITUTION_CREATED", make_actor_ref(user["account_id"]), "INSTITUTION", str(row[0]))
+    return {"institution_id": row[0], "name": row[1]}
+
+
+@router.post("/people", status_code=201)
+def create_person(payload: PersonIn, user: dict = Depends(_require_owner)):
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        lock_editable_estate(cur, user["person_id"])
+        account_id = None
+        role = None
+        if payload.create_claimant_account:
+            password = payload.password.get_secret_value() if payload.password else ""
+            if not payload.username or not 8 <= len(password.encode()) <= 72:
+                raise HTTPException(status_code=422, detail="Enter a username and a password between 8 and 72 bytes.")
+            if "\x00" in password or "\x00" in payload.username:
+                raise HTTPException(status_code=422, detail="Remove invalid characters from the login details.")
             cur.execute(
                 """
-                UPDATE release_request r SET status = 'SUPERSEDED'
-                WHERE r.estate_id = %s AND r.claimant_person_id = %s AND r.status = 'PENDING'
-                  AND NOT EXISTS (
-                      SELECT 1 FROM designation d JOIN asset a USING (asset_id)
-                      WHERE a.estate_id = r.estate_id AND d.claimant_person_id = r.claimant_person_id
-                  )
-                RETURNING request_id
+                INSERT INTO account (username, password_hash, role)
+                VALUES (%s, crypt(%s, gen_salt('bf')), 'CLAIMANT')
+                ON CONFLICT (username) DO NOTHING RETURNING account_id, role
                 """,
-                (estate_id, claimant_id),
+                (payload.username, password),
             )
-            for (request_id,) in cur.fetchall():
-                write_audit(cur, "RELEASE_REQUEST_SUPERSEDED", actor, "RELEASE_REQUEST", str(request_id))
-    return {"status": "removed"}
+            account = cur.fetchone()
+            if not account:
+                raise HTTPException(status_code=409, detail="That username is already in use.")
+            account_id, role = account
+        cur.execute(
+            """
+            INSERT INTO person (display_name, account_id, created_by_owner_id)
+            VALUES (%s, %s, %s) RETURNING person_id
+            """,
+            (payload.display_name, account_id, user["person_id"]),
+        )
+        person_id = cur.fetchone()[0]
+        write_audit(cur, "PERSON_CREATED", make_actor_ref(user["account_id"]), "PERSON", str(person_id))
+    return {"person_id": person_id, "display_name": payload.display_name, "role": role}

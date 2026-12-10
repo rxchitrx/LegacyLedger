@@ -1,3 +1,4 @@
+import { InstitutionCreator } from "./InstitutionCreator";
 import { useId, useState, type FormEvent } from "react";
 import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -34,16 +35,20 @@ export function AssetRegistrationForm({ institutions, onSaved, onCancel }: Props
   const [assetType, setAssetType] = useState("");
   const [institutionId, setInstitutionId] = useState("");
   const [identifier, setIdentifier] = useState("");
+  const [addedInstitutions, setAddedInstitutions] = useState<Institution[]>([]);
+  const [handoffNote, setHandoffNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const institution = institutions.find((item) => String(item.institution_id) === institutionId);
-  const ready = [Boolean(assetType), Boolean(institution), identifier.trim().length >= 4][currentStep];
+  const institutionOptions = [...new Map([...institutions, ...addedInstitutions]
+    .map((item) => [item.institution_id, item] as const)).values()];
+  const institution = institutionOptions.find((item) => String(item.institution_id) === institutionId);
+  const ready = [Boolean(assetType), Boolean(institution), identifier.trim().length >= 4, true][currentStep];
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!ready || saving) return;
-    if (currentStep < 2) {
+    if (currentStep < 3) {
       setCurrentStep(currentStep + 1);
       return;
     }
@@ -56,6 +61,7 @@ export function AssetRegistrationForm({ institutions, onSaved, onCancel }: Props
         asset_type: assetType,
         institution_id: institution.institution_id,
         raw_identifier: identifier.trim(),
+        handoff_note: handoffNote.trim() || null,
       });
       await onSaved(asset.asset_id);
     } catch (err) {
@@ -67,10 +73,10 @@ export function AssetRegistrationForm({ institutions, onSaved, onCancel }: Props
 
   return (
     <form onSubmit={handleSubmit} className="card-ledger mb-6 max-w-xl p-5 sm:p-6 space-y-4">
-      <div className="text-xs text-[#52525B]">Register asset · Step {currentStep + 1} of 3</div>
+      <div className="text-xs text-[#52525B]">Register asset · Step {currentStep + 1} of 4</div>
       {currentStep > 0 && (
         <p className="text-xs text-[#52525B]">
-          {humanLabel(assetType)}{currentStep === 2 && institution ? ` · ${institution.name}` : ""}
+          {humanLabel(assetType)}{currentStep >= 2 && institution ? ` · ${institution.name}` : ""}
         </p>
       )}
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -92,10 +98,14 @@ export function AssetRegistrationForm({ institutions, onSaved, onCancel }: Props
             <select id={fieldId} autoFocus required value={institutionId} className="input-ledger text-sm"
               onChange={(event) => setInstitutionId(event.target.value)}>
               <option value="" disabled>Choose an institution</option>
-              {institutions.map((item) => (
+              {institutionOptions.map((item) => (
                 <option key={item.institution_id} value={item.institution_id}>{item.name}</option>
               ))}
             </select>
+            <InstitutionCreator onCreated={(item) => {
+              setAddedInstitutions((current) => [...current, item]);
+              setInstitutionId(String(item.institution_id));
+            }} />
           </>
         )}
         {currentStep === 2 && (
@@ -106,7 +116,15 @@ export function AssetRegistrationForm({ institutions, onSaved, onCancel }: Props
             <input id={fieldId} autoFocus type="text" autoComplete="off" spellCheck={false} required minLength={4}
               value={identifier} disabled={saving} aria-describedby={`${fieldId}-hint`}
               onChange={(event) => setIdentifier(event.target.value)} className="input-ledger font-mono text-sm" />
-            <p id={`${fieldId}-hint`} className="text-xs text-[#52525B]">Your estate shows only the last four characters.</p>
+            <p id={`${fieldId}-hint`} className="text-xs text-[#52525B]">Your asset vault shows only the last four characters.</p>
+          </>
+        )}
+        {currentStep === 3 && (
+          <>
+            <label htmlFor={fieldId} className="block text-lg font-semibold">Handoff instructions for your claimant</label>
+            <p className="text-xs text-zinc-600">Optional. Include who to contact or what to bring after release.</p>
+            <textarea id={fieldId} autoFocus className="input-ledger text-sm" maxLength={1000} rows={4}
+              value={handoffNote} onChange={(event) => setHandoffNote(event.target.value)} />
           </>
         )}
       </div>
@@ -120,7 +138,7 @@ export function AssetRegistrationForm({ institutions, onSaved, onCancel }: Props
           {currentStep === 0 ? "Cancel" : "Back"}
         </button>
         <button type="submit" disabled={!ready || saving} className="btn-primary">
-          {currentStep < 2 ? "Continue" : saving ? "Saving…" : "Save asset"}
+          {currentStep < 3 ? "Continue" : saving ? "Saving…" : "Save to My Assets"}
         </button>
       </div>
     </form>

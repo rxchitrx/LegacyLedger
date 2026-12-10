@@ -102,7 +102,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
           });
         }
       } else if (ownerPersonId !== null) {
-        const name = peopleById.get(ownerPersonId)?.display_name || "Estate Owner";
+        const name = peopleById.get(ownerPersonId)?.display_name || "Asset Owner";
         const existing = holderMap.get(ownerPersonId);
         holderMap.set(ownerPersonId, {
           person_id: ownerPersonId,
@@ -319,7 +319,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
           viewBox={`0 0 ${SVG_W} ${svgH}`}
           className="w-full min-w-[780px] h-auto select-none"
           role="img"
-          aria-label="Estate ownership, assets, and nominee allocation graph"
+          aria-label="Asset ownership, assets, and nominee allocation graph"
         >
           {/* Column headers */}
           <text x={COL_LEFT_X} y={24} className="fill-[#71717A] text-[10px] font-mono uppercase tracking-wider">

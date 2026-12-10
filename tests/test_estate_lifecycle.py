@@ -145,7 +145,11 @@ def test_owner_to_claimant_lifecycle(make_client, monkeypatch):
     assert assert_ok(first.get(bank_path))["allowed_transitions"] == ["RESUMED", "WITHDRAWN"]
     assert_ok(first.post(f"{bank_path}/status", json={"status": "RESUMED", "note": "Institution confirmed the claim."}))
     for item in bank_work["checklist"]:
-        assert_ok(first.patch(f"{bank_path}/checklist/{item['item_id']}", json={"status": "COMPLETED"}))
+        result = first.patch(f"{bank_path}/checklist/{item['item_id']}", json={"status": "COMPLETED"})
+        if item["status"] == "WAIVED":
+            assert result.status_code == 404
+        else:
+            assert_ok(result)
     assert_ok(first.post(f"{bank_path}/status", json={"status": "SUBMITTED_TO_INSTITUTION"}))
     assert_ok(first.post(f"{bank_path}/status", json={"status": "SETTLED"}))
     assert assert_ok(first.get(bank_path))["allowed_transitions"] == []

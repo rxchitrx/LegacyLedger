@@ -55,10 +55,13 @@ INSERT INTO nomination (asset_id, nominee_person_id, appointee_person_id, alloca
 
 -- 8. Document, Release Request, Notice, Rule, Workflow & Permission
 INSERT INTO document (uploader_person_id, document_type) VALUES
-    (2, 'DEATH_CERTIFICATE');
+    (2, 'DEATH_CERTIFICATE'),
+    (1, 'BANK_STATEMENT'),
+    (1, 'MUTUAL_FUND_CAS'),
+    (1, 'NOMINATION_FORM');
 
 INSERT INTO document_asset (document_id, asset_id) VALUES
-    (1, 1), (1, 2);
+    (2, 1), (3, 2), (4, 1);
 
 INSERT INTO release_request (
     claimant_person_id, estate_id, certificate_document_id,

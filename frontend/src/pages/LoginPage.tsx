@@ -37,7 +37,7 @@ export function LoginPage() {
       <div className="w-full max-w-md bg-white border border-[#E4E4E7] p-8">
         <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-[#71717A]">
           <Lock className="h-3.5 w-3.5" />
-          Estate Continuity Ledger
+          Asset Continuity Ledger
         </div>
         <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#09090B]">
           LegacyLedger
@@ -101,8 +101,8 @@ export function LoginPage() {
                 onClick={() => quickFill("priya.owner", "owner_demo_pass")}
                 className="w-full text-left px-3 py-2 border border-[#E4E4E7] hover:border-[#09090B] flex items-center justify-between"
               >
-                <span className="font-medium text-[#09090B]">Priya Sharma</span>
-                <span className="font-mono text-[10px] uppercase text-[#71717A]">Owner · Active Estate</span>
+                <span className="font-medium text-[#09090B]">Priya Nair</span>
+                <span className="font-mono text-[10px] uppercase text-[#71717A]">Owner · Active Vault</span>
               </button>
               <button
                 type="button"

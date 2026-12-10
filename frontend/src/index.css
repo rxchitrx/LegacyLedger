@@ -33,3 +33,25 @@
 .card-ledger {
   @apply bg-white border border-[#E4E4E7];
 }
+.ledger-dialog {
+  width: min(54rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  overflow: auto;
+  border: 1px solid #e4e4e7;
+  background: white;
+  color: #09090b;
+}
+
+.ledger-dialog::backdrop { background: rgb(9 9 11 / 55%); }
+
+.branch-claim-packet { display: none; }
+
+@media print {
+  body:has(> .branch-claim-packet) > :not(.branch-claim-packet) { display: none !important; }
+  .branch-claim-packet { display: block; color: black; font: 11pt/1.45 system-ui, sans-serif; }
+  .branch-claim-packet h1 { font-size: 22pt; }
+  .branch-claim-packet h2 { font-size: 13pt; margin-top: 1em; break-after: avoid; }
+  .branch-claim-packet li { margin-left: 1.25em; list-style: disc; break-inside: avoid; }
+  .branch-claim-packet p { white-space: pre-wrap; overflow-wrap: anywhere; }
+}

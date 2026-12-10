@@ -60,7 +60,7 @@ export function VetoBanner() {
     try {
       await api.vetoReleaseRequest(activeAlert.request_id);
       setActiveAlert(null);
-      setFeedback("Release blocked. You can edit your estate again.");
+      setFeedback("Release blocked. You can edit your asset vault again.");
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Failed to exercise veto");
     } finally {

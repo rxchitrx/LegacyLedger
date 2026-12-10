@@ -129,7 +129,7 @@ export function ClaimantReleaseRequestsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          ESTATE RELEASE
+          ASSET RELEASE
         </div>
         <h1 className="text-2xl font-semibold tracking-tight mt-1">File Release Request</h1>
         <p className="mt-1 text-xs text-[#71717A]">
@@ -155,7 +155,7 @@ export function ClaimantReleaseRequestsPage() {
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              Estate
+              Asset Owner
             </label>
             {eligibleEstates.length > 0 ? (
               <select
@@ -173,7 +173,7 @@ export function ClaimantReleaseRequestsPage() {
             ) : estates.length > 0 ? (
               <div className="border border-[#E4E4E7] bg-[#F8F8F9] p-3 text-xs text-[#52525B] space-y-1">
                 <div className="font-medium text-[#09090B]">
-                  No assigned estate is open for a new request:
+                  No assigned asset owner is open for a new request.
                 </div>
                 {estates.map((est) => (
                   <div key={est.estate_id}>
@@ -183,7 +183,7 @@ export function ClaimantReleaseRequestsPage() {
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-[#52525B]">No estate is currently assigned to you.</p>
+              <p className="text-xs text-[#52525B]">No asset owner is currently assigned to you.</p>
             )}
           </div>
 
@@ -232,7 +232,7 @@ export function ClaimantReleaseRequestsPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#E4E4E7] font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                    <th className="py-2.5 px-4">Estate Owner</th>
+                    <th className="py-2.5 px-4">Asset Owner</th>
                     <th className="py-2.5 px-4">Certificate Check</th>
                     <th className="py-2.5 px-4">Status</th>
                     <th className="py-2.5 px-4">Safety Window</th>

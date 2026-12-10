@@ -5,19 +5,26 @@ import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { humanLabel } from "../../utils/labels";
-import type { ClaimantAssetRow } from "../../types";
+import { AssetProvenance, AssetReleasedDocuments } from "./ClaimantDocumentsPage";
+import type { ClaimantAssetRow, ReleaseSummaryItem } from "../../types";
 import { ClaimantRoadmapView } from "./ClaimantRoadmapView";
 
 export function ClaimantAssetsPage() {
   const [rows, setRows] = useState<ClaimantAssetRow[]>([]);
+  const [held, setHeld] = useState<ReleaseSummaryItem[]>([]);
   const [viewMode, setViewMode] = useState<"roadmap" | "table">("roadmap");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api
-      .getMyClaimantAssets()
-      .then(setRows)
+    const assets = api.getMyClaimantAssets().then(setRows);
+    const summary = api.getReleaseSummary().then((result) =>
+      setHeld(result.items.filter((item) => item.release_outcome === "DEFERRED")));
+    Promise.allSettled([assets, summary])
+      .then((results) => {
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure?.status === "rejected") throw failure.reason;
+      })
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load your claims"))
       .finally(() => setLoading(false));
   }, []);
@@ -125,6 +132,8 @@ export function ClaimantAssetsPage() {
                         <td className="py-3.5 px-4">
                           <div className="font-medium text-[#09090B]">{row.institution_name}</div>
                           <div className="text-xs text-[#71717A]">{humanLabel(row.asset_type)}</div>
+                          <AssetProvenance asset={row} />
+                          <AssetReleasedDocuments asset={row} />
                         </td>
                         <td className="py-3.5 px-4 font-mono text-xs tabular-nums text-[#52525B]">
                           {row.account_mask}
@@ -163,6 +172,19 @@ export function ClaimantAssetsPage() {
             </div>
           )}
         </div>
+      )}
+      {held.length > 0 && (
+        <section className="card-ledger mt-6 border-amber-200 bg-amber-50 p-4">
+          <h2 className="font-semibold">Held Assets (Not Yet Released)</h2>
+          <ul className="mt-2 divide-y divide-amber-200">
+            {held.map((item) => (
+              <li key={item.asset_id} className="py-2 text-sm">
+                <p className="font-medium">{item.institution_name} · {humanLabel(item.asset_type)} · {item.account_mask}</p>
+                <p className="text-zinc-700">{item.deferred_reason || "The release did not include this asset."}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

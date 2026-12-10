@@ -1,3 +1,4 @@
+import { AssetProvenance, AssetReleasedDocuments } from "./ClaimantDocumentsPage";
 import { Link } from "react-router-dom";
 import { ArrowRight, Download, ExternalLink } from "lucide-react";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -192,6 +193,9 @@ export function ClaimantRoadmapView({ rows }: Props) {
                       </Link>
                     </div>
                   </div>
+
+                  <AssetProvenance asset={row} />
+                  <AssetReleasedDocuments asset={row} />
 
                   {/* Middle Row: Where + Docs + Timeline */}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#52525B] pt-2 border-t border-[#E4E4E7]">

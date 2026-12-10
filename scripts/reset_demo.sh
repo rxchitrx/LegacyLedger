@@ -26,5 +26,6 @@ echo "==> 5. Seeding Postgres, MongoDB, and pgvector guidance..."
 docker exec -i legacyledger-postgres psql -v ON_ERROR_STOP=1 -U legacy -d legacyledger < seed/001_demo_seed.sql >/dev/null
 docker exec -i legacyledger-mongo mongosh --quiet < seed/002_mongo_seed.js >/dev/null
 "$REPO_ROOT/.venv/bin/python" seed/003_seed_guidance_chunks.py
+"$REPO_ROOT/.venv/bin/python" seed/004_seed_vault_documents.py
 
 echo "Reset complete! Start API with: .venv/bin/python -m uvicorn api.main:app --reload"

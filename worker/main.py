@@ -5,6 +5,7 @@ import psycopg
 
 from legacyledger.config import DEMO_AUTO_VERIFY, LAPSE_DAYS
 from legacyledger.db import get_pg_conn
+from legacyledger.storage.proof_cleanup import retry_claimant_proof_cleanup
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [worker] %(levelname)s %(message)s")
 log = logging.getLogger("legacyledger.worker")
@@ -100,6 +101,7 @@ def process_claim_lifecycle() -> tuple[int, int]:
 def run_once() -> None:
     count = process_due_releases()
     lapsed, archived = process_claim_lifecycle()
+    retry_claimant_proof_cleanup()
     log.info("Poll cycle complete (released=%d, lapsed=%d, archived=%d)", count, lapsed, archived)
 
 

@@ -1,0 +1,20 @@
+HDFC BANK | SAVINGS ACCOUNT STATEMENT
+SYNTHETIC DEMONSTRATION RECORD — NO FINANCIAL VALUE
+
+Account holder     Arjun Rao
+Account number     XXXX-XXXX-4821
+Servicing branch   Bengaluru, Jayanagar
+Statement period   01 October 2025 to 31 October 2025
+Currency           INR
+
+Date          Description                    Debit       Credit       Balance
+01 Oct 2025   Opening balance                       -            -    183,420.50
+04 Oct 2025   Monthly pension credit                -    25,000.00    208,420.50
+10 Oct 2025   Utility payment                 2,380.00            -    206,040.50
+31 Oct 2025   Savings interest credit               -       540.30    206,580.80
+
+Registered nominees
+Meera Rao (adult)   60%
+Rohan Rao (minor)   40%   Appointee: Meera Rao
+
+For the demo claim, quote the masked account ending 4821 at the servicing branch.

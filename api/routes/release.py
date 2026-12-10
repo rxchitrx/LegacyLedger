@@ -10,6 +10,7 @@ from legacyledger.auth import get_current_user
 from legacyledger.config import DEMO_AUTO_VERIFY, VETO_WINDOW_SECONDS
 from legacyledger.db import get_mongo_db, get_pg_conn, make_actor_ref, write_audit
 from legacyledger.extraction.extractor import CERTIFICATE_EXTENSIONS, MAX_UPLOAD_BYTES, check_death_certificate
+from legacyledger.storage.metadata import latest_file_versions
 from legacyledger.storage.vault import delete_object, encrypt_and_store
 
 router = APIRouter(tags=["Release & Owner Veto"])
@@ -19,7 +20,7 @@ router = APIRouter(tags=["Release & Owner Veto"])
 def list_estates_for_claimant(user: dict = Depends(get_current_user)):
     """Lists estates where this claimant is designated (for the Release Request estate picker)."""
     if user["role"] != "CLAIMANT":
-        raise HTTPException(status_code=403, detail="Only claimants can list target estates")
+        raise HTTPException(status_code=403, detail="Only claimants can list asset owners")
 
     with get_pg_conn() as conn, conn.cursor() as cur:
         cur.execute(
@@ -78,7 +79,7 @@ def _claimant_estate(cur, estate_id: int, claimant_id: int, *, lock: bool = Fals
     cur.execute(sql, (estate_id, claimant_id))
     row = cur.fetchone()
     if not row:
-        raise HTTPException(status_code=404, detail="Estate not found.")
+        raise HTTPException(status_code=404, detail="Asset vault not found.")
     return row
 
 
@@ -125,7 +126,7 @@ def submit_release_request(
     with get_pg_conn() as conn, conn.cursor() as cur:
         _, owner_name, is_demo = _claimant_estate(cur, estate_id, user["person_id"])
         if not is_demo or not DEMO_AUTO_VERIFY:
-            raise HTTPException(status_code=409, detail="Release is available for synthetic demo estates only.")
+            raise HTTPException(status_code=409, detail="Release is available for synthetic demo asset vaults only.")
 
     passed, reason = check_death_certificate(raw_bytes, filename, owner_name)
     outcome = "PASSED" if passed else "FAILED"
@@ -137,7 +138,7 @@ def submit_release_request(
         with get_pg_conn() as conn, conn.cursor() as cur:
             status, _, is_demo = _claimant_estate(cur, estate_id, user["person_id"], lock=True)
             if not is_demo or not DEMO_AUTO_VERIFY:
-                raise HTTPException(status_code=409, detail="Release is available for synthetic demo estates only.")
+                raise HTTPException(status_code=409, detail="Release is available for synthetic demo asset vaults only.")
             cur.execute(
                 """
                 SELECT request_id, claimant_person_id, certificate_check_outcome, certificate_sha256,
@@ -152,7 +153,7 @@ def submit_release_request(
             if existing:
                 request_id, claimant, previous, previous_hash, previous_reason, started, deadline, verified = existing
                 if claimant != user["person_id"]:
-                    raise HTTPException(status_code=409, detail="This estate already has an active request.")
+                    raise HTTPException(status_code=409, detail="This asset owner already has an active request.")
                 if previous_hash == digest:
                     # A demo request filed before the upgrade needs an explicit retry.
                     if status == "PENDING_VERIFICATION" and previous == "PASSED" and not verified and passed:
@@ -168,7 +169,7 @@ def submit_release_request(
                     raise HTTPException(status_code=409, detail="The current certificate has passed the basic checks.")
 
             if status not in ("ACTIVE", "PENDING_VERIFICATION"):
-                raise HTTPException(status_code=409, detail="This estate is closed to new release requests.")
+                raise HTTPException(status_code=409, detail="This asset vault is closed to new release requests.")
 
             vault_meta = encrypt_and_store(raw_bytes)
             cur.execute(
@@ -237,6 +238,7 @@ def get_owner_release_alerts(user: dict = Depends(get_current_user)):
             """
             SELECT r.request_id, r.estate_id, r.status, r.certificate_check_outcome,
                    r.veto_started_at, r.veto_deadline_at, r.verified_at, p.display_name AS claimant_name,
+                   r.certificate_document_id, r.check_reason,
                    (r.status = 'PENDING' AND r.certificate_check_outcome = 'PASSED'
                        AND (r.veto_deadline_at IS NULL OR r.veto_deadline_at > clock_timestamp())) AS can_veto
             FROM release_request r
@@ -258,7 +260,10 @@ def get_owner_release_alerts(user: dict = Depends(get_current_user)):
             req["notifications"] = [
                 {"notification_id": r[0], "channel": r[1], "status": r[2]} for r in cur.fetchall()
             ]
-        return requests
+    versions = latest_file_versions(req["certificate_document_id"] for req in requests)
+    for req in requests:
+        req["certificate_filename"] = versions.get(req["certificate_document_id"], {}).get("filename")
+    return requests
 
 
 @router.post("/owner/release-requests/{request_id}/veto")
@@ -269,7 +274,7 @@ def veto_release_request(request_id: int, user: dict = Depends(get_current_user)
     with get_pg_conn() as conn, conn.cursor() as cur:
         cur.execute("SELECT estate_id FROM estate_profile WHERE owner_person_id = %s FOR UPDATE", (user["person_id"],))
         if not cur.fetchone():
-            raise HTTPException(status_code=404, detail="Estate not found.")
+            raise HTTPException(status_code=404, detail="Asset vault not found.")
         cur.execute(
             """
             SELECT r.estate_id, r.status, r.veto_deadline_at, r.certificate_check_outcome
@@ -282,7 +287,7 @@ def veto_release_request(request_id: int, user: dict = Depends(get_current_user)
         )
         row = cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Release request not found for your estate")
+            raise HTTPException(status_code=404, detail="Release request not found for your assets")
 
         estate_id, status, veto_deadline, check_outcome = row
         if status != "PENDING":
@@ -304,7 +309,7 @@ def veto_release_request(request_id: int, user: dict = Depends(get_current_user)
 def reactivate_disputed_estate(user: dict = Depends(get_current_user)):
     """Allows an owner to restore a DISPUTED (vetoed) estate back to ACTIVE once ready."""
     if user["role"] != "OWNER":
-        raise HTTPException(status_code=403, detail="Only owners can reactivate their estate")
+        raise HTTPException(status_code=403, detail="Only owners can reactivate their asset vault")
 
     with get_pg_conn() as conn, conn.cursor() as cur:
         cur.execute(
@@ -313,10 +318,10 @@ def reactivate_disputed_estate(user: dict = Depends(get_current_user)):
         )
         row = cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Estate not found.")
+            raise HTTPException(status_code=404, detail="Asset vault not found.")
         estate_id, status = row
         if status != "DISPUTED":
-            raise HTTPException(status_code=409, detail="Only a vetoed (disputed) estate can be reactivated.")
+            raise HTTPException(status_code=409, detail="Only a vetoed (disputed) asset vault can be reactivated.")
         cur.execute("UPDATE estate_profile SET status = 'ACTIVE' WHERE estate_id = %s;", (estate_id,))
         write_audit(cur, "ESTATE_REACTIVATED", make_actor_ref(user["account_id"]), "ESTATE_PROFILE", str(estate_id))
         conn.commit()

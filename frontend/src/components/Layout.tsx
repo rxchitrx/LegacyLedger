@@ -13,14 +13,15 @@ import { GuidanceChatDrawer } from "./GuidanceChatDrawer";
 import { VetoBanner } from "./VetoBanner";
 
 const OWNER_NAV = [
-  { to: "/owner/estate", label: "My Estate", icon: Landmark },
+  { to: "/owner/estate", label: "My Assets", icon: Landmark },
   { to: "/owner/documents", label: "Documents & Imports", icon: FolderLock },
-  { to: "/owner/alerts", label: "Estate Release", icon: Bell },
+  { to: "/owner/alerts", label: "Asset Release", icon: Bell },
   { to: "/owner/privacy", label: "Privacy & Activity", icon: Shield },
 ];
 
 const CLAIMANT_NAV = [
   { to: "/claimant/assets", label: "My Claims", icon: ClipboardList },
+  { to: "/claimant/documents", label: "Released Documents", icon: FolderLock },
   { to: "/claimant/release-requests", label: "File Release Request", icon: FileText },
   { to: "/claimant/privacy", label: "Privacy & Activity", icon: Shield },
 ];

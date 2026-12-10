@@ -186,7 +186,7 @@ export function OwnerExtractionsPage() {
                       className="space-y-3"
                     >
                       <div className="font-mono text-[11px] uppercase tracking-wider text-[#52525B]">
-                        Verify & Promote to Estate Asset
+                        Verify & Save to My Assets
                       </div>
 
                       <div>

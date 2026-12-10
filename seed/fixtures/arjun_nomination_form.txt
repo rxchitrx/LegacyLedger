@@ -1,0 +1,15 @@
+HDFC BANK | FORM DA-1 NOMINATION ACKNOWLEDGEMENT
+SYNTHETIC DEMONSTRATION RECORD — NOT VALID FOR SUBMISSION
+
+Depositor      Arjun Rao
+Account        XXXX-XXXX-4821
+Branch         Bengaluru, Jayanagar
+Recorded on    14 June 2024
+Reference      SAMPLE-DA1-4821
+
+Nominee                 Relationship      Allocation
+Meera Rao               Spouse                60%
+Rohan Rao (minor)       Son                   40%
+
+While Rohan is a minor, Meera Rao is the recorded adult appointee for his share.
+The servicing branch holds the original signed record.

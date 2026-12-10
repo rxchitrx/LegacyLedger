@@ -1,0 +1,14 @@
+CAMS / HDFC MUTUAL FUND | CONSOLIDATED ACCOUNT STATEMENT
+SYNTHETIC DEMONSTRATION RECORD — NO INVESTMENT VALUE
+
+Unit holder      Arjun Rao
+Folio number     XXXX-9912
+Holding mode     Single
+Statement as of  31 October 2025
+
+Scheme                          Units          Sample NAV      Statement value
+HDFC Balanced Advantage Fund    420.570        INR 510.25      INR 214,595.84
+HDFC Liquid Fund                12.350         INR 4,856.12    INR 59,973.08
+
+Claim contact: Meera Rao
+Use folio ending 9912 when asking the transfer agent about unit transmission.

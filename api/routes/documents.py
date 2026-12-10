@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
+from pathlib import Path
 import re
+from urllib.parse import quote
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field, field_validator
@@ -15,6 +17,7 @@ from legacyledger.extraction.extractor import (
     DocumentValidationError,
     extract_statement_candidates,
 )
+from legacyledger.storage.metadata import latest_file_versions
 from legacyledger.storage.vault import delete_object, encrypt_and_store, read_and_decrypt
 
 router = APIRouter(tags=["Documents & Extraction"])
@@ -43,7 +46,7 @@ class ConfirmExtractionIn(BaseModel):
 def list_owner_documents(user: dict = Depends(get_current_user)):
     """Lists all owner documents with linked asset_ids and MongoDB filename metadata."""
     if user["role"] != "OWNER":
-        raise HTTPException(status_code=403, detail="Only owners can list estate documents")
+        raise HTTPException(status_code=403, detail="Only owners can list vault documents")
 
     with get_pg_conn() as conn, conn.cursor() as cur:
         cur.execute(
@@ -60,10 +63,10 @@ def list_owner_documents(user: dict = Depends(get_current_user)):
         )
         rows = cur.fetchall()
 
-    mongo_db = get_mongo_db()
+    versions = latest_file_versions(row[0] for row in rows)
     results = []
     for doc_id, doc_type, is_opt, asset_ids in rows:
-        ver = mongo_db["file_versions"].find_one({"pg_document_id": doc_id}, sort=[("uploaded_at", -1)])
+        ver = versions.get(doc_id)
         results.append(
             {
                 "document_id": doc_id,
@@ -82,7 +85,7 @@ def list_owner_documents(user: dict = Depends(get_current_user)):
 def delete_owner_document(document_id: int, user: dict = Depends(get_current_user)):
     """Deletes an owner document (fires ADR 0012 integrity trigger on document_asset cascade)."""
     if user["role"] != "OWNER":
-        raise HTTPException(status_code=403, detail="Only owners can delete estate documents")
+        raise HTTPException(status_code=403, detail="Only owners can delete vault documents")
 
     try:
         with get_pg_conn() as conn, conn.cursor() as cur:
@@ -98,7 +101,7 @@ def delete_owner_document(document_id: int, user: dict = Depends(get_current_use
             write_audit(cur, "DOCUMENT_DELETED", make_actor_ref(user["account_id"]), "DOCUMENT", str(document_id))
             conn.commit()
     except psycopg.Error as exc:
-        raise HTTPException(status_code=400, detail=str(exc).strip())
+        raise HTTPException(status_code=400, detail=exc.diag.message_primary or "The document change could not be saved.")
 
     mongo_db = get_mongo_db()
     for ver in mongo_db["file_versions"].find({"pg_document_id": document_id}):
@@ -118,7 +121,7 @@ def upload_document(
     user: dict = Depends(get_current_user),
 ):
     if user["role"] != "OWNER":
-        raise HTTPException(status_code=403, detail="Only owners can upload estate documents")
+        raise HTTPException(status_code=403, detail="Only owners can upload vault documents")
 
     filename = file.filename or "upload.pdf"
     if document_type not in OWNER_DOCUMENT_TYPES:
@@ -207,23 +210,16 @@ def confirm_extraction(
         raise HTTPException(status_code=403, detail="Only owners can confirm extraction candidates")
 
     mongo_db = get_mongo_db()
-    cand = mongo_db["extraction_candidates"].find_one({
-        "extraction_id": extraction_id,
-        "status": "PENDING_OWNER_REVIEW",
-    })
-    if not cand:
-        raise HTTPException(status_code=404, detail="Extraction candidate not found")
-
     mask = f"XXXX-XXXX-{payload.raw_identifier[-4:]}"
     try:
         with get_pg_conn() as conn, conn.cursor() as cur:
             estate_id = lock_editable_estate(cur, user["person_id"])
-            cur.execute(
-                "SELECT 1 FROM document WHERE document_id = %s AND uploader_person_id = %s FOR UPDATE",
-                (cand.get("pg_document_id"), user["person_id"]),
-            )
-            if not cur.fetchone():
+            cand = mongo_db["extraction_candidates"].find_one({
+                "extraction_id": extraction_id, "status": "PENDING_OWNER_REVIEW",
+            })
+            if not cand:
                 raise HTTPException(status_code=404, detail="Extraction candidate not found")
+            _require_owner_document(cur, cand.get("pg_document_id"), user["person_id"])
             fields = cand.get("extracted_fields", [])
             has_identifier = bool(fields.get("account_mask")) if isinstance(fields, dict) else any(
                 isinstance(field, dict) and field.get("field") == "account_mask" for field in fields
@@ -248,50 +244,111 @@ def confirm_extraction(
             write_audit(cur, "EXTRACTION_CONFIRMED", make_actor_ref(user["account_id"]), "ASSET", str(asset_id))
             conn.commit()
     except psycopg.Error as exc:
-        raise HTTPException(status_code=400, detail=str(exc).strip())
+        raise HTTPException(status_code=400, detail=exc.diag.message_primary or "The document change could not be saved.")
 
     mongo_db["extraction_candidates"].delete_one({"extraction_id": extraction_id})
     return {"status": "promoted", "asset_id": asset_id, "purged_extraction_id": extraction_id}
 
 
+@router.delete("/owner/extractions/{extraction_id}")
+def dismiss_extraction(extraction_id: str, user: dict = Depends(get_current_user)):
+    if user["role"] != "OWNER":
+        raise HTTPException(status_code=403, detail="Only owners can dismiss extraction candidates")
+    candidates = get_mongo_db()["extraction_candidates"]
+    pending = {"extraction_id": extraction_id, "status": "PENDING_OWNER_REVIEW"}
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        lock_editable_estate(cur, user["person_id"])
+        candidate = candidates.find_one(pending)
+        if not candidate:
+            raise HTTPException(status_code=404, detail="Extraction candidate not found")
+        _require_owner_document(cur, candidate.get("pg_document_id"), user["person_id"])
+        candidates.delete_one({"_id": candidate["_id"], **pending})
+    return {"status": "dismissed", "extraction_id": extraction_id}
+
+
+def _require_owner_document(cur, document_id, person_id):
+    cur.execute(
+        "SELECT 1 FROM document WHERE document_id = %s AND uploader_person_id = %s",
+        (document_id, person_id),
+    )
+    if not cur.fetchone():
+        raise HTTPException(status_code=404, detail="Document not found")
+
+
+def _set_document_link(document_id, asset_id, user, *, link):
+    if user["role"] != "OWNER":
+        raise HTTPException(status_code=403, detail="Only owners can update vault links")
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        estate_id = lock_editable_estate(cur, user["person_id"])
+        require_estate_assets(cur, estate_id, [asset_id])
+        _require_owner_document(cur, document_id, user["person_id"])
+        if link:
+            cur.execute(
+                "INSERT INTO document_asset (document_id, asset_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                (document_id, asset_id),
+            )
+        else:
+            # The deletion integrity trigger checks remaining links and demotes the asset.
+            cur.execute("DELETE FROM document_asset WHERE document_id = %s AND asset_id = %s", (document_id, asset_id))
+        changed = cur.rowcount
+        if link:
+            cur.execute("UPDATE asset SET documentation_status = 'READY' WHERE asset_id = %s", (asset_id,))
+        if changed:
+            action = "DOCUMENT_LINKED" if link else "DOCUMENT_UNLINKED"
+            write_audit(cur, action, make_actor_ref(user["account_id"]), "ASSET", str(asset_id))
+    return {"document_id": document_id, "asset_id": asset_id, "status": "linked" if link else "unlinked"}
+
+
+@router.post("/owner/documents/{document_id}/assets/{asset_id}")
+def link_owner_document(document_id: int, asset_id: int, user: dict = Depends(get_current_user)):
+    return _set_document_link(document_id, asset_id, user, link=True)
+
+
+@router.delete("/owner/documents/{document_id}/assets/{asset_id}")
+def unlink_owner_document(document_id: int, asset_id: int, user: dict = Depends(get_current_user)):
+    return _set_document_link(document_id, asset_id, user, link=False)
+
+
+MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".txt": "text/plain; charset=utf-8",
+}
+
+
 @router.get("/documents/{document_id}/download")
-def download_document(document_id: int, user: dict = Depends(get_current_user)):
+def download_document(document_id: int, inline: bool = False, user: dict = Depends(get_current_user)):
     with get_pg_conn() as conn, conn.cursor() as cur:
         if user["role"] == "OWNER":
             cur.execute(
-                "SELECT document_id FROM document WHERE document_id = %s AND uploader_person_id = %s;",
-                (document_id, user["person_id"]),
+                """
+                SELECT 1 FROM document d
+                WHERE d.document_id = %s AND (
+                    d.uploader_person_id = %s OR EXISTS (
+                        SELECT 1 FROM release_request r JOIN estate_profile e USING (estate_id)
+                        WHERE r.certificate_document_id = d.document_id AND e.owner_person_id = %s
+                    )
+                )
+                """,
+                (document_id, user["person_id"], user["person_id"]),
             )
-            allowed = cur.fetchone() is not None
         else:
             cur.execute(
                 """
-                SELECT 1
-                FROM document_asset da
-                JOIN asset_release_notice n ON n.asset_id = da.asset_id
-                JOIN workflow w ON w.notice_id = n.notice_id
-                JOIN v_authorized_claimant_assets scoped ON scoped.workflow_id = w.workflow_id
-                JOIN release_request r ON r.request_id = n.request_id
-                JOIN estate_profile e ON e.estate_id = r.estate_id
-                JOIN document d ON d.document_id = da.document_id
-                WHERE da.document_id = %s AND scoped.claimant_person_id = %s
-                  AND (d.uploader_person_id = e.owner_person_id OR d.document_id = r.certificate_document_id)
-                LIMIT 1;
+                SELECT 1 FROM v_authorized_claimant_documents
+                WHERE document_id = %s AND claimant_person_id = %s LIMIT 1
                 """,
                 (document_id, user["person_id"]),
             )
-            allowed = cur.fetchone() is not None
 
-        if not allowed:
+        if not cur.fetchone():
             raise HTTPException(status_code=403, detail="Not authorized to download this document")
 
-        mongo_db = get_mongo_db()
-        version = mongo_db["file_versions"].find_one(
-            {"pg_document_id": document_id},
-            sort=[("uploaded_at", -1)],
-        )
-        if not version:
-            raise HTTPException(status_code=404, detail="Encrypted file version not found in MongoDB")
+        version = latest_file_versions([document_id]).get(document_id)
+        if not version or not version.get("vault_object_id"):
+            raise HTTPException(status_code=404, detail="Encrypted file version not found in the vault")
 
         try:
             plaintext = read_and_decrypt(version["vault_object_id"])
@@ -299,11 +356,19 @@ def download_document(document_id: int, user: dict = Depends(get_current_user)):
             raise HTTPException(status_code=404, detail="Encrypted file missing from vault")
 
         write_audit(cur, "DOCUMENT_DOWNLOADED", make_actor_ref(user["account_id"]), "DOCUMENT", str(document_id))
-        conn.commit()
 
-    filename = version.get("filename", f"document_{document_id}.bin")
+    filename = Path((version.get("filename") or f"document_{document_id}.bin").replace(chr(92), "/")).name
+    disposition = "inline" if inline else "attachment"
+    fallback = re.sub(r'[^ -~]|["\\]', "_", filename)
+    content_disposition = f'{disposition}; filename="{fallback}"'
+    if fallback != filename:
+        content_disposition += f"; filename*=UTF-8''{quote(filename, safe='')}"
     return Response(
         content=plaintext,
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        media_type=MEDIA_TYPES.get(Path(filename).suffix.lower(), "application/octet-stream"),
+        headers={
+            "Content-Disposition": content_disposition,
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

@@ -1,16 +1,34 @@
-from fastapi import APIRouter, Depends, HTTPException
+import io
+import logging
+from pathlib import Path
+import uuid
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from PIL import Image
+import psycopg
+from pymongo.errors import PyMongoError
+import pymupdf
 from pydantic import BaseModel, Field
 
 from legacyledger.auth import get_current_user
 from legacyledger.db import get_mongo_db, get_pg_conn, make_actor_ref, write_audit
 
+from legacyledger.extraction.extractor import MAX_UPLOAD_BYTES
+from legacyledger.storage.proof_cleanup import purge_claimant_proof
+from legacyledger.storage.metadata import add_file_metadata
+from legacyledger.storage.vault import delete_object, encrypt_and_store
+
 router = APIRouter(tags=["Claimant Workflows & Privacy"])
+log = logging.getLogger(__name__)
 
 WORKFLOW_TRANSITIONS = {
     "PENDING": ("IN_PROGRESS", "DISPUTED", "WITHDRAWN"),
     "IN_PROGRESS": ("SUBMITTED_TO_INSTITUTION", "DISPUTED", "WITHDRAWN"),
     "SUBMITTED_TO_INSTITUTION": ("SETTLED", "DISPUTED", "WITHDRAWN"),
     "DISPUTED": ("RESUMED", "WITHDRAWN"),
+}
+CLAIM_PROOF_TYPES = {
+    "CLAIM_FORM", "BRANCH_RECEIPT", "NOC_INDEMNITY", "SETTLEMENT_PROOF", "OTHER_CLAIM_PROOF",
 }
 EDITABLE_CHECKLIST_STATES = {"PENDING", "IN_PROGRESS"}
 
@@ -23,8 +41,8 @@ def _lock_workflow(cur, workflow_id: int, user: dict) -> str:
         JOIN release_request r USING (request_id)
         JOIN estate_profile e ON e.estate_id = r.estate_id
         WHERE w.workflow_id = %s AND wp.claimant_person_id = %s AND wp.access_mode = 'READ_WRITE'
-          AND r.status = 'APPROVED' AND e.status = 'RELEASE_APPROVED'
-        FOR UPDATE OF w
+          AND n.outcome = 'RELEASED' AND r.status = 'APPROVED' AND e.status = 'RELEASE_APPROVED'
+        FOR UPDATE OF w, wp
         """,
         (workflow_id, user["person_id"]),
     )
@@ -66,7 +84,8 @@ def get_my_claimant_assets(user: dict = Depends(get_current_user)):
             """
             SELECT v.claimant_name, v.asset_id, v.asset_type, v.account_mask,
                    v.institution_name, v.workflow_id, v.workflow_status, v.access_mode,
-                   pr.claim_route,
+                   pr.claim_route, owner.display_name AS owner_name, a.handoff_note,
+                   COALESCE(r.veto_deadline_at, r.verified_at) AS released_at,
                    (SELECT COUNT(*) FROM checklist_item ci
                     WHERE ci.workflow_id = v.workflow_id AND ci.status IN ('COMPLETED', 'WAIVED')) AS resolved_items,
                    (SELECT COUNT(*) FROM checklist_item ci
@@ -80,17 +99,69 @@ def get_my_claimant_assets(user: dict = Depends(get_current_user)):
                     FROM checklist_item ci
                     JOIN rule_requirement rr ON rr.requirement_id = ci.requirement_id
                     WHERE ci.workflow_id = v.workflow_id AND ci.status = 'PENDING'
-                   ), '{}') AS pending_steps,
-                   (SELECT COUNT(*) FROM document_asset da WHERE da.asset_id = v.asset_id) AS linked_doc_count
+                   ), '{}') AS pending_steps
             FROM v_authorized_claimant_assets v
             JOIN workflow w ON w.workflow_id = v.workflow_id
             JOIN process_rule pr ON pr.rule_id = w.rule_id
+            JOIN asset a USING (asset_id)
+            JOIN asset_release_notice n ON n.notice_id = w.notice_id
+            JOIN release_request r USING (request_id)
+            JOIN estate_profile e ON e.estate_id = r.estate_id
+            JOIN person owner ON owner.person_id = e.owner_person_id
             WHERE v.claimant_person_id = %s
             ORDER BY v.asset_id;
             """,
             (user["person_id"],),
         )
-        return _rows_to_dicts(cur)
+        assets = _rows_to_dicts(cur)
+        cur.execute(
+            """
+            SELECT workflow_id, document_id, document_type, source_kind
+            FROM v_authorized_claimant_documents
+            WHERE claimant_person_id = %s AND source_kind <> 'CLAIMANT_PROOF'
+            ORDER BY document_id
+            """,
+            (user["person_id"],),
+        )
+        documents = _rows_to_dicts(cur)
+
+    by_workflow = {asset["workflow_id"]: [] for asset in assets}
+    for document in add_file_metadata(documents):
+        workflow_id = document.pop("workflow_id")
+        document.pop("uploaded_at")
+        if workflow_id in by_workflow:
+            by_workflow[workflow_id].append(document)
+    for asset in assets:
+        asset["released_documents"] = by_workflow[asset["workflow_id"]]
+        asset["linked_doc_count"] = len(asset["released_documents"])
+    return assets
+
+
+@router.get("/claimants/me/documents")
+def list_claimant_documents(user: dict = Depends(get_current_user)):
+    if user["role"] != "CLAIMANT":
+        raise HTTPException(status_code=403, detail="Only claimants can list released documents")
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT document_id, document_type, source_kind, owner_name, uploader_name,
+                   released_at, proof_uploaded_at, asset_id, workflow_id,
+                   institution_name, asset_type, account_mask
+            FROM v_authorized_claimant_documents
+            WHERE claimant_person_id = %s
+            ORDER BY document_id DESC, released_at DESC NULLS LAST, workflow_id
+            """,
+            (user["person_id"],),
+        )
+        rows = _rows_to_dicts(cur)
+
+    documents = {}
+    asset_fields = ("asset_id", "workflow_id", "institution_name", "asset_type", "account_mask")
+    for row in rows:
+        asset = {field: row.pop(field) for field in asset_fields}
+        document = documents.setdefault(row["document_id"], {**row, "assets": []})
+        document["assets"].append(asset)
+    return add_file_metadata(list(documents.values()))
 
 
 @router.get("/release-summary")
@@ -151,22 +222,25 @@ def get_release_summary(user: dict = Depends(get_current_user)):
 
 @router.get("/workflows/{workflow_id}")
 def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)):
+    if user["role"] != "CLAIMANT":
+        raise HTTPException(status_code=403, detail="Only claimants can access claim workflows")
     with get_pg_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
             SELECT w.workflow_id, w.status, pr.version AS rule_version, pr.claim_route,
-                   wp.access_mode, w.dispute_note, w.resolution_note, w.lapse_reason,
-                   a.asset_id, a.asset_type, a.account_mask, i.name AS institution_name
+                   scoped.access_mode, w.dispute_note, w.resolution_note, w.lapse_reason,
+                   a.asset_id, a.asset_type, a.account_mask, scoped.institution_name, a.handoff_note,
+                   owner.display_name AS owner_name, r.request_id AS release_request_id,
+                   COALESCE(r.veto_deadline_at, r.verified_at) AS released_at, e.status AS vault_status
             FROM workflow w
-            JOIN workflow_permission wp ON wp.workflow_id = w.workflow_id
+            JOIN v_authorized_claimant_assets scoped ON scoped.workflow_id = w.workflow_id
             JOIN process_rule pr ON pr.rule_id = w.rule_id
             JOIN asset_release_notice n ON n.notice_id = w.notice_id
             JOIN asset a ON a.asset_id = n.asset_id
-            JOIN institution i ON i.institution_id = a.institution_id
             JOIN release_request r ON r.request_id = n.request_id
             JOIN estate_profile e ON e.estate_id = r.estate_id
-            WHERE w.workflow_id = %s AND wp.claimant_person_id = %s
-              AND r.status = 'APPROVED' AND e.status IN ('RELEASE_APPROVED', 'ARCHIVED');
+            JOIN person owner ON owner.person_id = e.owner_person_id
+            WHERE w.workflow_id = %s AND scoped.claimant_person_id = %s;
             """,
             (workflow_id, user["person_id"]),
         )
@@ -191,7 +265,12 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
             (item for item in workflow["checklist"] if item["required"] and item["status"] == "PENDING"),
             None,
         )
-        can_write = workflow["access_mode"] == "READ_WRITE" and workflow["status"] in WORKFLOW_TRANSITIONS
+        can_write = (
+            workflow.pop("vault_status") == "RELEASE_APPROVED"
+            and workflow["access_mode"] == "READ_WRITE"
+            and workflow["status"] in WORKFLOW_TRANSITIONS
+        )
+        workflow["can_upload_documents"] = can_write
         workflow["allowed_transitions"] = [
             status for status in WORKFLOW_TRANSITIONS.get(workflow["status"], ())
             if status != "SUBMITTED_TO_INSTITUTION" or workflow["next_item"] is None
@@ -211,20 +290,38 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
 
         cur.execute(
             """
-            SELECT d.document_id, d.document_type, d.is_optional
-            FROM document_asset da
-            JOIN document d ON d.document_id = da.document_id
-            JOIN asset a ON a.asset_id = da.asset_id
-            JOIN estate_profile e ON e.estate_id = a.estate_id
-            JOIN workflow w ON w.workflow_id = %s JOIN asset_release_notice n ON n.notice_id = w.notice_id
-            JOIN release_request r ON r.request_id = n.request_id
-            WHERE da.asset_id = %s AND (d.uploader_person_id = e.owner_person_id
-                  OR d.document_id = r.certificate_document_id)
-            ORDER BY d.document_id;
+            SELECT n.nominee_person_id, nominee.display_name AS nominee_name,
+                   n.appointee_person_id, appointee.display_name AS appointee_name,
+                   n.allocation_pct, n.is_minor
+            FROM nomination n
+            JOIN person nominee ON nominee.person_id = n.nominee_person_id
+            LEFT JOIN person appointee ON appointee.person_id = n.appointee_person_id
+            WHERE n.asset_id = %s ORDER BY n.nominee_person_id
             """,
-            (workflow_id, workflow["asset_id"]),
+            (workflow["asset_id"],),
         )
-        doc_rows = cur.fetchall()
+        workflow["nominations"] = _rows_to_dicts(cur)
+        cur.execute(
+            """
+            SELECT o.person_id, p.display_name, o.ownership_share
+            FROM ownership_share o JOIN person p USING (person_id)
+            WHERE o.asset_id = %s ORDER BY o.person_id
+            """,
+            (workflow["asset_id"],),
+        )
+        workflow["ownership_shares"] = _rows_to_dicts(cur)
+
+        cur.execute(
+            """
+            SELECT document_id, document_type, is_optional, source_kind, uploader_name,
+                   uploader_person_id, proof_uploaded_at
+            FROM v_authorized_claimant_documents
+            WHERE claimant_person_id = %s AND workflow_id = %s
+            ORDER BY document_id
+            """,
+            (user["person_id"], workflow_id),
+        )
+        documents = _rows_to_dicts(cur)
 
         cur.execute(
             """
@@ -244,20 +341,118 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
         )
         workflow["recent_activity"] = _rows_to_dicts(cur)
 
-    mongo_db = get_mongo_db()
-    documents = []
-    for doc_id, doc_type, is_opt in doc_rows:
-        ver = mongo_db["file_versions"].find_one({"pg_document_id": doc_id}, sort=[("uploaded_at", -1)])
-        documents.append(
-            {
-                "document_id": doc_id,
-                "document_type": doc_type,
-                "is_optional": is_opt,
-                "filename": ver.get("filename") if ver else f"document_{doc_id}",
-            }
-        )
-    workflow["documents"] = documents
+    workflow["documents"] = []
+    workflow["claimant_documents"] = []
+    for document in add_file_metadata(documents):
+        uploader_id = document.pop("uploader_person_id")
+        if document["source_kind"] == "CLAIMANT_PROOF":
+            document["can_delete"] = can_write and uploader_id == user["person_id"]
+            workflow["claimant_documents"].append(document)
+        else:
+            workflow["documents"].append(document)
     return workflow
+
+
+def _require_proof_write(cur, workflow_id, user):
+    if user["role"] != "CLAIMANT":
+        raise HTTPException(status_code=403, detail="Only claimants can manage claim proofs.")
+    if _lock_workflow(cur, workflow_id, user) not in WORKFLOW_TRANSITIONS:
+        raise HTTPException(status_code=409, detail="This claim workflow is closed.")
+
+
+def _validate_claim_proof(raw: bytes, filename: str):
+    if not raw or len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=422, detail="Upload a non-empty file of 10 MB or less.")
+    extension = Path(filename).suffix.lower()
+    image_formats = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG"}
+    try:
+        if extension == ".txt":
+            return all(ord(c) >= 32 or c in "\t\n\r" for c in raw.decode("utf-8-sig"))
+        if extension == ".pdf" and raw.startswith(b"%PDF-"):
+            with pymupdf.open(stream=raw, filetype="pdf") as pdf:
+                return not pdf.needs_pass and len(pdf) > 0
+        if extension in image_formats:
+            with Image.open(io.BytesIO(raw)) as image:
+                if image.format == image_formats[extension]:
+                    image.verify()
+                    return True
+    except (ValueError, OSError, pymupdf.FileDataError, Image.DecompressionBombError, SyntaxError):
+        return False
+    return False
+
+
+@router.post("/workflows/{workflow_id}/documents", status_code=201)
+def upload_claim_proof(
+    workflow_id: int,
+    document_type: str = Form(...),
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    versions = get_mongo_db()["file_versions"]
+    version_id = f"ver_{uuid.uuid4().hex}"
+    vault_object_id = None
+    try:
+        with get_pg_conn() as conn, conn.cursor() as cur:
+            _require_proof_write(cur, workflow_id, user)
+            if document_type not in CLAIM_PROOF_TYPES:
+                raise HTTPException(status_code=422, detail="Choose a supported claim proof type.")
+            filename = Path((file.filename or "").replace(chr(92), "/")).name
+            raw = file.file.read(MAX_UPLOAD_BYTES + 1)
+            if not _validate_claim_proof(raw, filename):
+                raise HTTPException(status_code=422, detail="Upload a valid PDF, PNG, JPEG, or UTF-8 text file.")
+            cur.execute(
+                "INSERT INTO document (uploader_person_id, document_type) VALUES (%s, %s) RETURNING document_id",
+                (user["person_id"], document_type),
+            )
+            document_id = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO workflow_document (workflow_id, document_id) VALUES (%s, %s) RETURNING uploaded_at",
+                (workflow_id, document_id),
+            )
+            uploaded_at = cur.fetchone()[0]
+            cur.execute("UPDATE workflow SET updated_at = NOW() WHERE workflow_id = %s", (workflow_id,))
+            write_audit(cur, "CLAIMANT_DOCUMENT_UPLOADED", make_actor_ref(user["account_id"]), "DOCUMENT", str(document_id))
+            vault_meta = encrypt_and_store(raw)
+            vault_object_id = vault_meta["vault_object_id"]
+            versions.insert_one({
+                "version_id": version_id, "pg_document_id": document_id, "filename": filename,
+                "uploaded_at": uploaded_at, **vault_meta,
+            })
+    except (psycopg.Error, PyMongoError, OSError, RuntimeError) as exc:
+        if vault_object_id:
+            try:
+                delete_object(vault_object_id)
+                versions.delete_one({"version_id": version_id})
+            except (OSError, PyMongoError):
+                log.exception("Could not roll back the claim proof upload for version %s", version_id)
+        raise HTTPException(status_code=503, detail="The proof could not be saved. Try again.") from exc
+    return {
+        "document_id": document_id, "document_type": document_type, "filename": filename,
+        "source_kind": "CLAIMANT_PROOF", "uploaded_at": uploaded_at, "can_delete": True,
+    }
+
+
+@router.delete("/workflows/{workflow_id}/documents/{document_id}")
+def delete_claim_proof(workflow_id: int, document_id: int, user: dict = Depends(get_current_user)):
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        _require_proof_write(cur, workflow_id, user)
+        cur.execute(
+            """
+            DELETE FROM document d USING workflow_document wd
+            WHERE d.document_id = wd.document_id AND wd.workflow_id = %s
+              AND d.document_id = %s AND d.uploader_person_id = %s
+            RETURNING d.document_id
+            """,
+            (workflow_id, document_id, user["person_id"]),
+        )
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail="Your claim proof was not found.")
+        cur.execute("INSERT INTO claimant_proof_cleanup (document_id) VALUES (%s)", (document_id,))
+        cur.execute("UPDATE workflow SET updated_at = NOW() WHERE workflow_id = %s", (workflow_id,))
+        write_audit(cur, "CLAIMANT_DOCUMENT_DELETED", make_actor_ref(user["account_id"]), "DOCUMENT", str(document_id))
+
+    purge_claimant_proof(document_id)
+    return {"status": "deleted", "document_id": document_id}
 
 
 @router.patch("/workflows/{workflow_id}/checklist/{item_id}")

@@ -10,10 +10,10 @@ def lock_editable_estate(cur, owner_person_id: int) -> int:
     )
     row = cur.fetchone()
     if not row:
-        raise HTTPException(status_code=404, detail="Set up your estate first.")
+        raise HTTPException(status_code=404, detail="Set up your asset vault first.")
     estate_id, status = row
     if status not in EDITABLE_ESTATE_STATUSES:
-        raise HTTPException(status_code=409, detail="Estate changes are locked during and after release.")
+        raise HTTPException(status_code=409, detail="Asset vault changes are locked during and after release.")
     return estate_id
 
 
@@ -22,4 +22,4 @@ def require_estate_assets(cur, estate_id: int, asset_ids: list[int]) -> None:
         return
     cur.execute("SELECT asset_id FROM asset WHERE estate_id = %s AND asset_id = ANY(%s)", (estate_id, asset_ids))
     if {row[0] for row in cur.fetchall()} != set(asset_ids):
-        raise HTTPException(status_code=404, detail="One or more assets are not in your estate.")
+        raise HTTPException(status_code=404, detail="One or more assets are not in your asset vault.")

@@ -37,6 +37,7 @@ export interface OwnerAsset {
   asset_type: string;
   account_mask: string;
   documentation_status: string;
+  handoff_note: string | null;
   has_documents: boolean;
   has_claimant: boolean;
   missing_nomination_detail: boolean;
@@ -124,6 +125,9 @@ export interface OwnerReleaseAlert {
   veto_started_at: string | null;
   veto_deadline_at: string | null;
   claimant_name: string;
+  certificate_document_id: number;
+  certificate_filename: string | null;
+  check_reason: string | null;
   notifications: ReleaseNotification[];
 }
 
@@ -161,7 +165,11 @@ export interface ClaimantAssetRow {
   total_items?: number;
   next_step_title?: string | null;
   pending_steps?: string[];
-  linked_doc_count?: number;
+  linked_doc_count: number;
+  owner_name: string;
+  released_at: string | null;
+  handoff_note: string | null;
+  released_documents: WorkflowDocument[];
 }
 
 export interface ChecklistItem {
@@ -181,11 +189,26 @@ export interface WorkflowCorrection {
   unverified: boolean;
 }
 
-export interface WorkflowDocument {
+export type DocumentSource = "OWNER_VAULT" | "RELEASE_CERTIFICATE" | "CLAIMANT_PROOF";
+
+export interface PreviewDocument {
   document_id: number;
   document_type: string;
-  is_optional: boolean;
-  filename: string;
+  filename: string | null;
+  source_kind?: DocumentSource;
+  uploaded_at?: string | null;
+  owner_name?: string | null;
+  uploader_name?: string | null;
+  released_at?: string | null;
+}
+
+export interface WorkflowDocument extends PreviewDocument {
+  source_kind: DocumentSource;
+  can_delete?: boolean;
+}
+
+export interface ClaimantDocument extends WorkflowDocument {
+  assets: Pick<ClaimantAssetRow, "asset_id" | "workflow_id" | "institution_name" | "asset_type" | "account_mask">[];
 }
 
 export interface WorkflowDetail {
@@ -205,7 +228,15 @@ export interface WorkflowDetail {
   institution_name: string;
   checklist: ChecklistItem[];
   corrections: WorkflowCorrection[];
+  owner_name: string;
+  released_at: string | null;
+  release_request_id: number;
+  handoff_note: string | null;
+  nominations: Omit<Nomination, "asset_id">[];
+  ownership_shares: Omit<OwnershipShare, "asset_id">[];
   documents: WorkflowDocument[];
+  claimant_documents: WorkflowDocument[];
+  can_upload_documents: boolean;
   recent_activity?: AuditEvent[];
 }
 
