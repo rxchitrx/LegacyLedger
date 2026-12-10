@@ -7,7 +7,7 @@ import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { humanLabel } from "../../utils/labels";
-import type { ExtractionCandidate, Institution, OwnerAsset, OwnerDocument } from "../../types";
+import type { DocumentVersion, ExtractionCandidate, Institution, OwnerAsset, OwnerDocument } from "../../types";
 
 const DOCUMENT_TYPES = [
   "BANK_STATEMENT",
@@ -76,7 +76,87 @@ function buildInitialDraft(cand: ExtractionCandidate, institutions: Institution[
   };
 }
 
+function DocumentVersionHistory({ doc, editable, onUploaded }: {
+  doc: OwnerDocument;
+  editable: boolean;
+  onUploaded: () => Promise<void>;
+}) {
+  const [versions, setVersions] = useState<DocumentVersion[] | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api.listDocumentVersions(doc.document_id).then((result) => {
+      if (active) setVersions(result);
+    }).catch((err: Error) => {
+      if (active) setError(err.message);
+    });
+    return () => { active = false; };
+  }, [doc.document_id]);
+
+  async function upload(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!file || busy || !editable) return;
+    const form = event.currentTarget;
+    setBusy(true);
+    setError(null);
+    setNotice("");
+    try {
+      const uploaded = await api.uploadDocumentVersion(doc.document_id, file);
+      setFile(null);
+      form.reset();
+      setNotice(`Version ${uploaded.version_number} uploaded.`);
+      setVersions(await api.listDocumentVersions(doc.document_id));
+      await onUploaded();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload this version.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <ErrorBanner message={error} onDismiss={() => setError(null)} />
+      {notice && <p role="status" className="text-sm">{notice}</p>}
+      {!versions && !error && <p role="status">Loading version history…</p>}
+      {versions?.length === 0 && <p>No encrypted versions are available.</p>}
+      <ul className="divide-y divide-zinc-200">
+        {versions?.map((version) => (
+          <li key={version.version_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <div className="min-w-0">
+              <p className="break-all font-medium">v{version.version_number} · {version.filename || "Document"}{version.is_latest && " · Latest"}</p>
+              <p className="text-zinc-600">
+                {version.uploaded_at && new Date(version.uploaded_at).toLocaleString()}
+                {version.size_bytes != null && ` · ${new Intl.NumberFormat().format(version.size_bytes)} bytes`}
+              </p>
+            </div>
+            <DocumentActions file={{ ...doc, ...version, source_kind: "OWNER_VAULT" }} />
+          </li>
+        ))}
+      </ul>
+      {doc.document_type !== "DEATH_CERTIFICATE" && (
+        <form onSubmit={upload} className="flex flex-wrap items-end gap-2">
+          <label className="min-w-0">
+            <span className="mb-1 block font-medium">New version file</span>
+            <input type="file" className="max-w-full" accept=".pdf,.png,.jpg,.jpeg,.txt"
+              disabled={!editable || busy} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+          </label>
+          <button type="submit" className="btn-secondary" disabled={!editable || busy || !file}>
+            {busy ? "Uploading…" : "Upload new version"}
+          </button>
+          {!editable && <p className="w-full text-zinc-600">New versions are locked while the asset vault is frozen.</p>}
+        </form>
+      )}
+    </div>
+  );
+}
+
 export function OwnerDocumentsPage() {
+  const [historyId, setHistoryId] = useState<number | null>(null);
   const [docs, setDocs] = useState<OwnerDocument[]>([]);
   const [assets, setAssets] = useState<OwnerAsset[]>([]);
   const [institutions, setInstitutions] = useState<Institution[]>([]);
@@ -466,11 +546,17 @@ export function OwnerDocumentsPage() {
                 </thead>
                 <tbody className="divide-y divide-[#E4E4E7] text-xs">
                   {docs.map((doc) => (
-                    <tr key={doc.document_id} className="hover:bg-[#F8F8F9]">
+                    <React.Fragment key={doc.document_id}>
+                    <tr className="hover:bg-[#F8F8F9]">
                       <td className="py-3 px-4">
                         <div className="font-medium text-[#09090B]">
                           {doc.filename || `document_${doc.document_id}`}
                         </div>
+                        {doc.version_count > 0 && (
+                          <span className="mt-1 inline-block rounded border border-zinc-200 px-1.5 py-0.5 text-zinc-600">
+                            v{doc.version_count}{doc.version_count > 1 && ` · ${doc.version_count} versions`}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4">{humanLabel(doc.document_type)}</td>
                       <td className="py-3 px-4 text-[#52525B]">
@@ -487,14 +573,24 @@ export function OwnerDocumentsPage() {
                         {doc.uploaded_at ? new Date(doc.uploaded_at).toLocaleString() : "—"}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1">
                           <DocumentActions file={{ ...doc, source_kind: "OWNER_VAULT" }} />
+                          <button type="button" className="btn-ghost text-xs" aria-expanded={historyId === doc.document_id}
+                            onClick={() => setHistoryId(historyId === doc.document_id ? null : doc.document_id)}>
+                            {historyId === doc.document_id ? "Close history" : "History / New Version"}
+                          </button>
                           <button type="button" disabled={!editable} onClick={() => handleDelete(doc.document_id)} className="btn-ghost" title="Delete Document">
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </td>
                     </tr>
+                    {historyId === doc.document_id && (
+                      <tr><td colSpan={5} className="bg-zinc-50 px-4 py-3">
+                        <DocumentVersionHistory doc={doc} editable={editable} onUploaded={loadData} />
+                      </td></tr>
+                    )}
+                    </React.Fragment>
                   ))}
                 </tbody>
               </table>

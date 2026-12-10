@@ -22,3 +22,15 @@ ZAI_MODEL = os.getenv("ZAI_MODEL", "glm-5.3-flash").strip()
 ZAI_WEB_SEARCH = os.getenv("ZAI_WEB_SEARCH", "true").lower() == "true"
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+LOGIN_RATE_LIMIT_MAX = max(1, int(os.getenv("LOGIN_RATE_LIMIT_MAX", "5")))
+LOGIN_RATE_LIMIT_WINDOW_SECONDS = max(1, int(os.getenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS", "300")))
+PG_POOL_MAX_SIZE = max(1, int(os.getenv("PG_POOL_MAX_SIZE", "10")))
+ALERT_SMTP_HOST = os.getenv("ALERT_SMTP_HOST", "").strip()
+ALERT_SMTP_PORT = int(os.getenv("ALERT_SMTP_PORT", "587"))
+ALERT_SMTP_USER = os.getenv("ALERT_SMTP_USER", "")
+ALERT_SMTP_PASSWORD = os.getenv("ALERT_SMTP_PASSWORD", "")
+ALERT_SMTP_FROM = os.getenv("ALERT_SMTP_FROM", "no-reply@legacyledger.local")
+ALERT_SMTP_USE_TLS = os.getenv("ALERT_SMTP_USE_TLS", "true").lower() == "true"
+ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "").strip()
+ALERT_TIMEOUT_SECONDS = max(1, int(os.getenv("ALERT_TIMEOUT_SECONDS", "5")))
+APP_PUBLIC_URL = os.getenv("APP_PUBLIC_URL", "http://localhost:5173").rstrip("/")

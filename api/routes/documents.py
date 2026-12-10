@@ -17,7 +17,8 @@ from legacyledger.extraction.extractor import (
     DocumentValidationError,
     extract_statement_candidates,
 )
-from legacyledger.storage.metadata import latest_file_versions
+from legacyledger.storage.metadata import file_version_history, latest_file_versions
+from legacyledger.storage.proof_cleanup import purge_claimant_proof
 from legacyledger.storage.vault import delete_object, encrypt_and_store, read_and_decrypt
 
 router = APIRouter(tags=["Documents & Extraction"])
@@ -75,10 +76,67 @@ def list_owner_documents(user: dict = Depends(get_current_user)):
                 "asset_ids": list(asset_ids),
                 "filename": ver.get("filename") if ver else None,
                 "version_id": ver.get("version_id") if ver else None,
+                "version_count": ver["version_count"] if ver else 0,
                 "uploaded_at": ver.get("uploaded_at") if ver else None,
             }
         )
     return results
+
+
+@router.get("/owner/documents/{document_id}/versions")
+def list_document_versions(document_id: int, user: dict = Depends(get_current_user)):
+    if user["role"] != "OWNER":
+        raise HTTPException(status_code=403, detail="Only owners can view vault document history")
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        _require_owner_document(cur, document_id, user["person_id"])
+    return file_version_history(document_id)
+
+
+@router.post("/owner/documents/{document_id}/versions", status_code=201)
+def upload_document_version(
+    document_id: int, file: UploadFile = File(...), user: dict = Depends(get_current_user),
+):
+    if user["role"] != "OWNER":
+        raise HTTPException(status_code=403, detail="Only owners can upload vault document versions")
+
+    versions = get_mongo_db()["file_versions"]
+    identity = {"pg_document_id": document_id, "version_id": f"ver_{uuid.uuid4().hex}"}
+    vault_meta = None
+    try:
+        with get_pg_conn() as conn, conn.cursor() as cur:
+            lock_editable_estate(cur, user["person_id"])
+            document_type = _require_owner_document(cur, document_id, user["person_id"])
+            if document_type == "DEATH_CERTIFICATE":
+                raise HTTPException(status_code=409, detail="Release certificates cannot be replaced here.")
+            filename = file.filename or "upload.pdf"
+            raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+            try:
+                extract_statement_candidates(raw_bytes, filename, document_type)
+            except DocumentValidationError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+            history = file_version_history(document_id)
+            number = max((version["version_number"] for version in history), default=0) + 1
+            now = datetime.now(timezone.utc)
+            vault_meta = encrypt_and_store(raw_bytes)
+            versions.insert_one({
+                **identity, "filename": filename, "version_number": number, "uploaded_at": now, **vault_meta,
+            })
+            write_audit(cur, "DOCUMENT_VERSION_UPLOADED", make_actor_ref(user["account_id"]), "DOCUMENT", str(document_id))
+    except (OSError, psycopg.Error, PyMongoError) as exc:
+        if vault_meta:
+            try:
+                versions.delete_one(identity)
+            except PyMongoError:
+                pass
+            delete_object(vault_meta["vault_object_id"])
+        raise HTTPException(status_code=503, detail="The new document version could not be saved. Try again.") from exc
+
+    return {
+        "version_id": identity["version_id"], "version_number": number, "filename": filename,
+        "uploaded_at": now, "size_bytes": vault_meta["size_bytes"], "sha256": vault_meta["sha256"],
+        "is_latest": True,
+    }
 
 
 @router.delete("/owner/documents/{document_id}")
@@ -97,18 +155,15 @@ def delete_owner_document(document_id: int, user: dict = Depends(get_current_use
             if not cur.fetchone():
                 raise HTTPException(status_code=404, detail="Document not found")
 
+            cur.execute("INSERT INTO claimant_proof_cleanup (document_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                        (document_id,))
             cur.execute("DELETE FROM document WHERE document_id = %s;", (document_id,))
             write_audit(cur, "DOCUMENT_DELETED", make_actor_ref(user["account_id"]), "DOCUMENT", str(document_id))
             conn.commit()
     except psycopg.Error as exc:
         raise HTTPException(status_code=400, detail=exc.diag.message_primary or "The document change could not be saved.")
 
-    mongo_db = get_mongo_db()
-    for ver in mongo_db["file_versions"].find({"pg_document_id": document_id}):
-        if ver.get("vault_object_id"):
-            delete_object(ver["vault_object_id"])
-    mongo_db["file_versions"].delete_many({"pg_document_id": document_id})
-    mongo_db["extraction_candidates"].delete_many({"pg_document_id": document_id})
+    purge_claimant_proof(document_id)
 
     return {"status": "deleted", "document_id": document_id}
 
@@ -158,7 +213,7 @@ def upload_document(
 
             mongo_db["file_versions"].insert_one({
                 "version_id": version_id, "pg_document_id": document_id, "filename": filename,
-                "uploaded_at": now, **vault_meta,
+                "uploaded_at": now, "version_number": 1, **vault_meta,
             })
             if extraction_id:
                 mongo_db["extraction_candidates"].insert_one({
@@ -268,11 +323,13 @@ def dismiss_extraction(extraction_id: str, user: dict = Depends(get_current_user
 
 def _require_owner_document(cur, document_id, person_id):
     cur.execute(
-        "SELECT 1 FROM document WHERE document_id = %s AND uploader_person_id = %s",
+        "SELECT document_type FROM document WHERE document_id = %s AND uploader_person_id = %s",
         (document_id, person_id),
     )
-    if not cur.fetchone():
+    row = cur.fetchone()
+    if not row:
         raise HTTPException(status_code=404, detail="Document not found")
+    return row[0]
 
 
 def _set_document_link(document_id, asset_id, user, *, link):
@@ -319,7 +376,9 @@ MEDIA_TYPES = {
 
 
 @router.get("/documents/{document_id}/download")
-def download_document(document_id: int, inline: bool = False, user: dict = Depends(get_current_user)):
+def download_document(
+    document_id: int, inline: bool = False, version_id: str | None = None, user: dict = Depends(get_current_user),
+):
     with get_pg_conn() as conn, conn.cursor() as cur:
         if user["role"] == "OWNER":
             cur.execute(
@@ -346,7 +405,12 @@ def download_document(document_id: int, inline: bool = False, user: dict = Depen
         if not cur.fetchone():
             raise HTTPException(status_code=403, detail="Not authorized to download this document")
 
-        version = latest_file_versions([document_id]).get(document_id)
+        if version_id is None:
+            version = latest_file_versions([document_id]).get(document_id)
+        else:
+            version = get_mongo_db()["file_versions"].find_one({
+                "pg_document_id": document_id, "version_id": version_id,
+            })
         if not version or not version.get("vault_object_id"):
             raise HTTPException(status_code=404, detail="Encrypted file version not found in the vault")
 

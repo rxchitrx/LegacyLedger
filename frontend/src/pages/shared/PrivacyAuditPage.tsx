@@ -1,16 +1,21 @@
 import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
 import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { humanLabel } from "../../utils/labels";
 import type { AuditLogResponse } from "../../types";
 
 export function PrivacyAuditPage() {
+  const navigate = useNavigate();
+  const { user, clearSession } = useAuth();
   const [audit, setAudit] = useState<AuditLogResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [requestType, setRequestType] = useState<"DATA_EXPORT" | "DATA_ERASURE">("DATA_EXPORT");
+  const [confirmed, setConfirmed] = useState(false);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -31,11 +36,17 @@ export function PrivacyAuditPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (requestType === "DATA_ERASURE" && !confirmed) return;
     setSubmitting(true);
     setError(null);
     setNotice(null);
     try {
       const res = await api.submitPrivacyRequest({ request_type: requestType, reason });
+      if (res.erased) {
+        clearSession();
+        navigate("/login?erased=1", { replace: true });
+        return;
+      }
       if (res.request_type === "DATA_EXPORT" && res.export_bundle) {
         const blob = new Blob([JSON.stringify(res.export_bundle, null, 2)], {
           type: "application/json",
@@ -91,7 +102,10 @@ export function PrivacyAuditPage() {
             </label>
             <select
               value={requestType}
-              onChange={(e) => setRequestType(e.target.value as "DATA_EXPORT" | "DATA_ERASURE")}
+              onChange={(e) => {
+                setRequestType(e.target.value as "DATA_EXPORT" | "DATA_ERASURE");
+                setConfirmed(false);
+              }}
               className="input-ledger text-xs"
             >
               <option value="DATA_EXPORT">Download My Data (JSON)</option>
@@ -114,7 +128,21 @@ export function PrivacyAuditPage() {
             />
           </div>
 
-          <button type="submit" disabled={submitting} className="btn-primary w-full">
+          {requestType === "DATA_ERASURE" && (
+            <div className="space-y-3 border border-amber-200 bg-amber-50 p-3 text-xs text-zinc-800">
+              <p>Your login will be permanently disabled. Your name and contact details will be anonymized.</p>
+              <p>{user?.role === "OWNER"
+                ? "Eligible assets and files in your editable asset vault will be deleted. Release records that require retention will be kept."
+                : "Your eligible claim proof files will be deleted. Owner documents and release certificates will be kept."}
+                {" "}Your audit trail will be retained under an account reference.</p>
+              <label className="flex items-start gap-2 font-medium">
+                <input type="checkbox" required checked={confirmed} disabled={submitting}
+                  onChange={(event) => setConfirmed(event.target.checked)} />
+                I understand this permanently disables my login and erases my eligible data
+              </label>
+            </div>
+          )}
+          <button type="submit" disabled={submitting || (requestType === "DATA_ERASURE" && !confirmed)} className="btn-primary w-full">
             {submitting
               ? "Submitting…"
               : requestType === "DATA_EXPORT"
@@ -122,7 +150,7 @@ export function PrivacyAuditPage() {
               : "Submit Erasure Request"}
           </button>
           <p className="text-[11px] text-[#71717A] leading-relaxed">
-            Account erasure is paused while any active claim is still open.
+            An active claim or pending asset release can place your data on a retention hold.
           </p>
         </form>
 

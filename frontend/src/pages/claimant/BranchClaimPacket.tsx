@@ -1,3 +1,4 @@
+import { AssetMetadataDetails } from "../../components/AssetDetails";
 import { createPortal } from "react-dom";
 import { releaseDate } from "../../components/DocumentPreviewModal";
 import type { WorkflowDetail } from "../../types";
@@ -32,6 +33,25 @@ export function OwnershipAndNominations({ detail }: { detail: WorkflowDetail }) 
   );
 }
 
+export function ClaimThresholdHint({ detail }: { detail: WorkflowDetail }) {
+  if (detail.claim_route !== "LEGAL_HEIR" && !detail.value_band) return null;
+
+  // RBI deceased-customer directions, July 2026 SEBI transmission circular, and India Post Form 11.
+  const hints: Record<string, string> = {
+    BANK_ACCOUNT: "RBI simplified claims for eligible bank deposits use a threshold of ₹15 lakh (₹5 lakh at co-operative banks).",
+    FIXED_DEPOSIT: "RBI simplified claims for eligible bank deposits use a threshold of ₹15 lakh (₹5 lakh at co-operative banks).",
+    MUTUAL_FUND: "Simplified mutual fund transmission documentation applies up to ₹10 lakh for statement-of-account holdings and ₹30 lakh for demat holdings.",
+    PPF_EPF: "For Post Office PPF, eligible claims without a nominee can use simplified paperwork up to ₹5 lakh. EPF has separate rules.",
+  };
+  const hint = hints[detail.asset_type];
+  return (
+    <p className="text-xs text-zinc-600">
+      {hint} {hint ? "Above the applicable threshold, the institution may require a succession certificate, probate or other legal evidence." :
+        "Ask the institution for its legal-heir documentation threshold and whether you need a succession certificate or probate."}
+    </p>
+  );
+}
+
 export function BranchClaimPacket({ detail }: { detail: WorkflowDetail }) {
   return createPortal(
     <article className="branch-claim-packet">
@@ -39,6 +59,8 @@ export function BranchClaimPacket({ detail }: { detail: WorkflowDetail }) {
       <p>{detail.institution_name} · {humanLabel(detail.asset_type)} · {detail.account_mask}</p>
       <p>From {detail.owner_name} · Released {releaseDate(detail.released_at)}</p>
       <p>Claim route · {humanLabel(detail.claim_route)} · {humanLabel(detail.status)}</p>
+      <AssetMetadataDetails asset={detail} />
+      <ClaimThresholdHint detail={detail} />
       <h2>Handoff Instructions</h2>
       <p>{detail.handoff_note || "No instructions recorded."}</p>
       <h2>Ownership &amp; Nominations</h2>

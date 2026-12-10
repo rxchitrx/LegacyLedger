@@ -45,7 +45,9 @@ export function OwnerAssetDocuments({ asset, documents, frozen, onChange }: {
         {linked.map((file) => (
           <li key={file.document_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
             <div className="min-w-0"><p className="break-all font-medium">{file.filename || humanLabel(file.document_type)}</p>
-              <p className="text-zinc-600">{humanLabel(file.document_type)}</p></div>
+              <p className="text-zinc-600">{humanLabel(file.document_type)}
+                {file.version_count > 1 && <span className="ml-2 rounded border border-zinc-200 px-1.5">v{file.version_count} · {file.version_count} versions</span>}
+              </p></div>
             <div className="flex flex-wrap gap-1">
               <DocumentActions file={{ ...file, source_kind: "OWNER_VAULT" }} />
               <button type="button" disabled={busy || frozen} className="btn-ghost text-xs text-red-700"

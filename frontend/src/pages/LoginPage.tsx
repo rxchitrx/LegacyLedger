@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronUp, Lock } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { ErrorBanner } from "../components/ErrorBanner";
@@ -7,6 +7,7 @@ import { ErrorBanner } from "../components/ErrorBanner";
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,6 +46,12 @@ export function LoginPage() {
         <p className="mt-1 text-sm text-[#52525B]">
           Sign in with your Owner or Claimant credentials.
         </p>
+
+        {searchParams.get("erased") === "1" && (
+          <p role="status" className="mt-4 border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+            Account erasure completed. Your login has been disabled.
+          </p>
+        )}
 
         <div className="mt-6">
           <ErrorBanner message={error} onDismiss={() => setError(null)} />

@@ -1,19 +1,22 @@
 from datetime import datetime, timezone
 import hashlib
+import logging
 from pathlib import Path
 
 import psycopg
 from pymongo.errors import PyMongoError
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 
-from legacyledger.auth import get_current_user
+from legacyledger.auth import get_current_user, lock_active_account
 from legacyledger.config import DEMO_AUTO_VERIFY, VETO_WINDOW_SECONDS
 from legacyledger.db import get_mongo_db, get_pg_conn, make_actor_ref, write_audit
 from legacyledger.extraction.extractor import CERTIFICATE_EXTENSIONS, MAX_UPLOAD_BYTES, check_death_certificate
+from legacyledger.notifications import IN_APP_DELIVERY_DETAIL, dispatch_safety_alerts
 from legacyledger.storage.metadata import latest_file_versions
 from legacyledger.storage.vault import delete_object, encrypt_and_store
 
 router = APIRouter(tags=["Release & Owner Veto"])
+log = logging.getLogger(__name__)
 
 
 @router.get("/claimant/estates")
@@ -83,7 +86,7 @@ def _claimant_estate(cur, estate_id: int, claimant_id: int, *, lock: bool = Fals
     return row
 
 
-def _start_demo_window(cur, request_id: int, estate_id: int):
+def _start_demo_window(cur, request_id: int, estate_id: int, background_tasks: BackgroundTasks):
     cur.execute(
         """
         UPDATE release_request
@@ -98,17 +101,57 @@ def _start_demo_window(cur, request_id: int, estate_id: int):
     cur.execute("UPDATE estate_profile SET status = 'PENDING_VERIFICATION' WHERE estate_id = %s", (estate_id,))
     cur.execute(
         """
-        INSERT INTO notification (request_id, channel, status)
-        VALUES (%s, 'IN_APP', 'DELIVERED'),
-               (%s, 'EMAIL', 'SIMULATED_LOGGED'), (%s, 'WHATSAPP', 'SIMULATED_LOGGED')
+        INSERT INTO notification (request_id, channel, status, delivery_detail)
+        VALUES (%s, 'IN_APP', 'DELIVERED', %s)
         """,
-        (request_id, request_id, request_id),
+        (request_id, IN_APP_DELIVERY_DETAIL),
     )
+    background_tasks.add_task(_deliver_release_alerts, request_id, window[1])
     return window
+
+
+def _deliver_release_alerts(request_id: int, deadline):
+    try:
+        with get_pg_conn() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT owner.display_name, owner.contact_email, owner.contact_phone,
+                       claimant.display_name, owner.account_id
+                FROM release_request r JOIN estate_profile e USING (estate_id)
+                JOIN person owner ON owner.person_id = e.owner_person_id
+                JOIN person claimant ON claimant.person_id = r.claimant_person_id
+                WHERE r.request_id = %s
+                """,
+                (request_id,),
+            )
+            owner, email, phone, claimant, account_id = cur.fetchone()
+        attempted_at = datetime.now(timezone.utc)
+        outcomes = dispatch_safety_alerts(
+            owner_name=owner, contact_email=email, contact_phone=phone, request_id=request_id,
+            claimant_name=claimant, veto_deadline_at=deadline,
+        )
+        with get_pg_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT is_erased FROM account WHERE account_id = %s FOR SHARE", (account_id,))
+            erased = cur.fetchone()
+            external = [row for row in outcomes if row["channel"] != "IN_APP"]
+            if erased and erased[0]:
+                for row in external:
+                    if row["channel"] == "EMAIL" and row["status"] == "DELIVERED":
+                        row["delivery_detail"] = "Sent via SMTP"
+            cur.executemany(
+                """
+                INSERT INTO notification (request_id, channel, status, delivery_detail, attempted_at)
+                VALUES (%s, %s, %s, %s, %s)
+                """,
+                [(request_id, row["channel"], row["status"], row["delivery_detail"], attempted_at) for row in external],
+            )
+    except psycopg.Error:
+        log.exception("Could not record safety alerts for release request %s", request_id)
 
 
 @router.post("/claimant/release-requests")
 def submit_release_request(
+    background_tasks: BackgroundTasks,
     estate_id: int = Form(...),
     certificate: UploadFile = File(...),
     user: dict = Depends(get_current_user),
@@ -136,6 +179,7 @@ def submit_release_request(
     version_id = None
     try:
         with get_pg_conn() as conn, conn.cursor() as cur:
+            lock_active_account(cur, user["account_id"])
             status, _, is_demo = _claimant_estate(cur, estate_id, user["person_id"], lock=True)
             if not is_demo or not DEMO_AUTO_VERIFY:
                 raise HTTPException(status_code=409, detail="Release is available for synthetic demo asset vaults only.")
@@ -157,7 +201,7 @@ def submit_release_request(
                 if previous_hash == digest:
                     # A demo request filed before the upgrade needs an explicit retry.
                     if status == "PENDING_VERIFICATION" and previous == "PASSED" and not verified and passed:
-                        started, deadline = _start_demo_window(cur, request_id, estate_id)
+                        started, deadline = _start_demo_window(cur, request_id, estate_id, background_tasks)
                         verified = started
                         write_audit(cur, "DEMO_VETO_WINDOW_STARTED", make_actor_ref(user["account_id"]),
                                     "RELEASE_REQUEST", str(request_id))
@@ -204,7 +248,7 @@ def submit_release_request(
 
             started, deadline = None, None
             if passed:
-                started, deadline = _start_demo_window(cur, request_id, estate_id)
+                started, deadline = _start_demo_window(cur, request_id, estate_id, background_tasks)
             write_audit(cur, f"RELEASE_REQUEST_{outcome}", make_actor_ref(user["account_id"]),
                         "RELEASE_REQUEST", str(request_id))
             version_id = vault_meta["vault_object_id"]
@@ -254,11 +298,12 @@ def get_owner_release_alerts(user: dict = Depends(get_current_user)):
 
         for req in requests:
             cur.execute(
-                "SELECT notification_id, channel, status FROM notification WHERE request_id = %s ORDER BY notification_id;",
+                "SELECT notification_id, channel, status, delivery_detail, attempted_at "
+                "FROM notification WHERE request_id = %s ORDER BY notification_id;",
                 (req["request_id"],),
             )
             req["notifications"] = [
-                {"notification_id": r[0], "channel": r[1], "status": r[2]} for r in cur.fetchall()
+                dict(zip((col.name for col in cur.description), row)) for row in cur.fetchall()
             ]
     versions = latest_file_versions(req["certificate_document_id"] for req in requests)
     for req in requests:

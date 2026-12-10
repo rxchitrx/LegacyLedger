@@ -1,4 +1,5 @@
-import { BranchClaimPacket, OwnershipAndNominations } from "./BranchClaimPacket";
+import { AssetMetadataDetails } from "../../components/AssetDetails";
+import { BranchClaimPacket, ClaimThresholdHint, OwnershipAndNominations } from "./BranchClaimPacket";
 import { ClaimWorkflowDocuments } from "./ClaimWorkflowDocuments";
 import { releaseDate } from "../../components/DocumentPreviewModal";
 import React, { useEffect, useState } from "react";
@@ -217,6 +218,13 @@ export function ClaimantWorkflowPage() {
           </div>
 
           <BranchClaimPacket detail={detail} />
+          {(detail.branch_name || detail.value_band || detail.maturity_date || detail.claim_route === "LEGAL_HEIR") && (
+            <section className="card-ledger mb-4 space-y-2 p-4">
+              <h2 className="font-semibold">Asset Details</h2>
+              <AssetMetadataDetails asset={detail} />
+              <ClaimThresholdHint detail={detail} />
+            </section>
+          )}
           {detail.handoff_note && (
             <section className="mb-4 border border-emerald-200 bg-emerald-50 p-4">
               <h2 className="font-semibold">Handoff Instructions</h2>

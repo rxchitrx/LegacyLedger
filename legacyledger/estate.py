@@ -1,9 +1,15 @@
 from fastapi import HTTPException
 
+from legacyledger.auth import lock_active_account
+
 EDITABLE_ESTATE_STATUSES = {"ACTIVE", "DISPUTED"}
 
 
 def lock_editable_estate(cur, owner_person_id: int) -> int:
+    cur.execute("SELECT account_id FROM person WHERE person_id = %s", (owner_person_id,))
+    row = cur.fetchone()
+    if row and row[0] is not None:
+        lock_active_account(cur, row[0])
     cur.execute(
         "SELECT estate_id, status FROM estate_profile WHERE owner_person_id = %s FOR UPDATE",
         (owner_person_id,),

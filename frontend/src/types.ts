@@ -29,7 +29,15 @@ export interface Person {
   role?: UserRole | null;
 }
 
-export interface OwnerAsset {
+export type ValueBand = "UNDER_5L" | "BETWEEN_5L_15L" | "OVER_15L" | "UNKNOWN";
+
+export interface AssetMetadata {
+  branch_name: string | null;
+  value_band: ValueBand | null;
+  maturity_date: string | null;
+}
+
+export interface OwnerAsset extends AssetMetadata {
   asset_id: number;
   estate_id: number;
   institution_id: number;
@@ -89,7 +97,18 @@ export interface OwnerDocument {
   asset_ids: number[];
   filename: string | null;
   version_id: string | null;
+  version_count: number;
   uploaded_at: string | null;
+}
+
+export interface DocumentVersion {
+  version_id: string;
+  version_number: number;
+  filename: string | null;
+  uploaded_at: string | null;
+  size_bytes: number | null;
+  sha256: string | null;
+  is_latest: boolean;
 }
 
 export interface ExtractedFieldItem {
@@ -110,10 +129,22 @@ export interface ExtractionCandidate {
   created_at: string;
 }
 
-export interface ReleaseNotification {
-  notification_id: number;
+export interface AlertOutcome {
   channel: string;
   status: string;
+  delivery_detail: string | null;
+}
+
+export interface AlertSettings {
+  contact_email: string | null;
+  contact_phone: string | null;
+  smtp_configured: boolean;
+  webhook_configured: boolean;
+}
+
+export interface ReleaseNotification extends AlertOutcome {
+  notification_id: number;
+  attempted_at: string;
 }
 
 export interface OwnerReleaseAlert {
@@ -151,7 +182,7 @@ export interface ClaimantReleaseRequest {
   has_current_certificate: boolean;
 }
 
-export interface ClaimantAssetRow {
+export interface ClaimantAssetRow extends AssetMetadata {
   claimant_name: string;
   asset_id: number;
   asset_type: string;
@@ -192,6 +223,7 @@ export interface WorkflowCorrection {
 export type DocumentSource = "OWNER_VAULT" | "RELEASE_CERTIFICATE" | "CLAIMANT_PROOF";
 
 export interface PreviewDocument {
+  version_id?: string | null;
   document_id: number;
   document_type: string;
   filename: string | null;
@@ -211,7 +243,7 @@ export interface ClaimantDocument extends WorkflowDocument {
   assets: Pick<ClaimantAssetRow, "asset_id" | "workflow_id" | "institution_name" | "asset_type" | "account_mask">[];
 }
 
-export interface WorkflowDetail {
+export interface WorkflowDetail extends AssetMetadata {
   workflow_id: number;
   status: string;
   rule_version: string;

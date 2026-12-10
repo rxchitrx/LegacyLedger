@@ -1,5 +1,5 @@
 import { DocumentActions } from "../../components/DocumentPreviewModal";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
 import { api, OWNER_RELEASE_VETOED } from "../../api/client";
@@ -7,7 +7,7 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { StepBar } from "../../components/StepBar";
 import { humanLabel } from "../../utils/labels";
-import type { AuditEvent, OwnerReleaseAlert, ReleaseSummaryResponse } from "../../types";
+import type { AlertOutcome, AlertSettings, AuditEvent, OwnerReleaseAlert, ReleaseSummaryResponse } from "../../types";
 
 const RELEASE_STEPS = [
   { label: "Certificate Filed", hint: "Claimant uploads proof" },
@@ -30,6 +30,109 @@ function getReleaseStep(alert: OwnerReleaseAlert | undefined): { step: number; f
   if (alert.certificate_check_outcome === "FAILED") return { step: 1, failed: true };
   if (alert.status === "PENDING") return { step: alert.veto_deadline_at ? 2 : 1, failed: false };
   return { step: 3, failed: alert.status === "CANCELLED_BY_VETO" };
+}
+
+function SafetyAlertContacts({ locked }: { locked: boolean }) {
+  const [settings, setSettings] = useState<AlertSettings | null>(null);
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState<"save" | "test" | null>(null);
+  const [results, setResults] = useState<AlertOutcome[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+
+  function showSettings(saved: AlertSettings) {
+    setSettings(saved);
+    setEmail(saved.contact_email ?? "");
+    setPhone(saved.contact_phone ?? "");
+  }
+
+  useEffect(() => {
+    api.getAlertSettings().then(showSettings).catch((err: Error) => setError(err.message));
+  }, []);
+
+  const changed = email.trim() !== (settings?.contact_email ?? "") || phone.trim() !== (settings?.contact_phone ?? "");
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy("save");
+    setNotice("");
+    setError(null);
+    setResults([]);
+    try {
+      showSettings(await api.saveAlertSettings({ contact_email: email.trim() || null, contact_phone: phone.trim() || null }));
+      setNotice("Safety alert contacts saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save alert contacts.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function test() {
+    setBusy("test");
+    setError(null);
+    setNotice("");
+    setResults([]);
+    try {
+      setResults((await api.testSafetyAlert()).results);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send test alert.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className="card-ledger p-5">
+      <h2 className="mb-3 text-sm font-semibold">Safety Alert Contacts</h2>
+      <ErrorBanner message={error} onDismiss={() => setError(null)} />
+      {settings && (
+        <>
+          <div className="mb-4 flex flex-wrap gap-2 text-xs">
+            <span className="rounded border border-zinc-200 px-2 py-1">Email · {settings.smtp_configured ? "Live SMTP" : "Simulated"}</span>
+            <span className="rounded border border-zinc-200 px-2 py-1">WhatsApp / Webhook · {settings.webhook_configured ? "Live Webhook" : "Simulated"}</span>
+          </div>
+          <form onSubmit={save} className="space-y-3">
+            <div className="grid gap-3 text-xs sm:grid-cols-2">
+              <label>Alert email
+                <input className="input-ledger mt-1" type="email" autoComplete="email" maxLength={254}
+                  value={email} onChange={(event) => setEmail(event.target.value)} disabled={locked || busy !== null} />
+              </label>
+              <label>Alert phone
+                <input className="input-ledger mt-1" type="tel" autoComplete="tel" maxLength={30}
+                  value={phone} onChange={(event) => setPhone(event.target.value)} disabled={locked || busy !== null} />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button className="btn-primary" type="submit" disabled={locked || busy !== null || !changed}>
+                {busy === "save" ? "Saving…" : "Save Contacts"}
+              </button>
+              <button className="btn-secondary" type="button" disabled={busy !== null || changed} onClick={test}>
+                {busy === "test" ? "Sending…" : "Send Test Alert"}
+              </button>
+              {changed && <span className="text-xs text-zinc-600">Save your contacts before testing.</span>}
+              {locked && <span className="text-xs text-zinc-600">Contacts are locked after asset release.</span>}
+            </div>
+          </form>
+          {notice && <p role="status" className="mt-3 text-sm">{notice}</p>}
+          {results.length > 0 && (
+            <ul aria-label="Test alert results" aria-live="polite" className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200 text-xs">
+              {results.map((outcome) => (
+                <li key={outcome.channel} className="py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{humanLabel(outcome.channel)}</span>
+                    <StatusBadge status={outcome.status} />
+                  </div>
+                  <p className="mt-1 break-words text-zinc-600">{outcome.delivery_detail}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
 }
 
 export function OwnerAlertsPage() {
@@ -229,9 +332,12 @@ export function OwnerAlertsPage() {
                           ) : (
                             <div className="border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
                               {alert.notifications.map((n) => (
-                                <div key={n.notification_id} className="px-3 py-2 flex items-center justify-between">
-                                  <span className="font-medium text-[#09090B]">{humanLabel(n.channel)}</span>
-                                  <StatusBadge status={n.status} />
+                                <div key={n.notification_id} className="px-3 py-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-medium text-[#09090B]">{humanLabel(n.channel)}</span>
+                                    <StatusBadge status={n.status} />
+                                  </div>
+                                  {n.delivery_detail && <p className="mt-1 break-words text-zinc-600">{n.delivery_detail}</p>}
                                 </div>
                               ))}
                             </div>
@@ -244,6 +350,8 @@ export function OwnerAlertsPage() {
               </div>
             )}
           </div>
+
+          <SafetyAlertContacts locked={estateStatus === "RELEASE_APPROVED" || estateStatus === "ARCHIVED"} />
 
           {/* Merged Asset Release Summary Table */}
           {summary && summary.items.length > 0 && (

@@ -7,6 +7,7 @@ interface AuthContextValue {
   loading: boolean;
   login: (username: string, password: string) => Promise<AuthUser>;
   logout: () => Promise<void>;
+  clearSession: () => void;
   refresh: () => Promise<void>;
 }
 
@@ -37,16 +38,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return res.user;
   };
 
+  const clearSession = () => setUser(null);
+
   const logout = async () => {
     try {
       await api.logout();
     } finally {
-      setUser(null);
+      clearSession();
     }
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refresh }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, clearSession, refresh }}>
       {children}
     </AuthContext.Provider>
   );

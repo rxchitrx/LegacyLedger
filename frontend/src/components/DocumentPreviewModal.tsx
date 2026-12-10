@@ -32,7 +32,7 @@ export function DocumentPreviewModal({ file, onClose }: { file: PreviewDocument;
     setPreview({ kind: "loading" });
     async function load() {
       try {
-        const response = await fetchDocument(file.document_id, true, controller.signal);
+        const response = await fetchDocument(file.document_id, true, controller.signal, file.version_id);
         const blob = await response.blob();
         const mime = blob.type.split(";")[0];
         if (mime === "text/plain") {
@@ -58,12 +58,12 @@ export function DocumentPreviewModal({ file, onClose }: { file: PreviewDocument;
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [file.document_id]);
+  }, [file.document_id, file.version_id]);
 
   const download = async () => {
     setDownloadError("");
     try {
-      await downloadDocument(file.document_id, filename);
+      await downloadDocument(file.document_id, filename, file.version_id);
     } catch (error) {
       setDownloadError(error instanceof Error ? error.message : "Could not download the file.");
     }
@@ -110,7 +110,7 @@ export function DocumentActions({ file, previewLabel = "Preview" }: { file: Prev
     setDownloading(true);
     setError("");
     try {
-      await downloadDocument(file.document_id, file.filename || undefined);
+      await downloadDocument(file.document_id, file.filename || undefined, file.version_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not download the file.");
     } finally {

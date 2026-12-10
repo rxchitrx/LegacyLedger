@@ -1,3 +1,4 @@
+import { AssetMetadataInputs, emptyAssetMetadata } from "../../components/AssetDetails";
 import { InstitutionCreator } from "./InstitutionCreator";
 import { useId, useState, type FormEvent } from "react";
 import { api } from "../../api/client";
@@ -36,6 +37,7 @@ export function AssetRegistrationForm({ institutions, onSaved, onCancel }: Props
   const [institutionId, setInstitutionId] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [addedInstitutions, setAddedInstitutions] = useState<Institution[]>([]);
+  const [metadata, setMetadata] = useState(emptyAssetMetadata);
   const [handoffNote, setHandoffNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +63,7 @@ export function AssetRegistrationForm({ institutions, onSaved, onCancel }: Props
         asset_type: assetType,
         institution_id: institution.institution_id,
         raw_identifier: identifier.trim(),
+        ...metadata,
         handoff_note: handoffNote.trim() || null,
       });
       await onSaved(asset.asset_id);
@@ -121,6 +124,10 @@ export function AssetRegistrationForm({ institutions, onSaved, onCancel }: Props
         )}
         {currentStep === 3 && (
           <>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-semibold">Optional asset details</legend>
+              <AssetMetadataInputs value={metadata} onChange={setMetadata} />
+            </fieldset>
             <label htmlFor={fieldId} className="block text-lg font-semibold">Handoff instructions for your claimant</label>
             <p className="text-xs text-zinc-600">Optional. Include who to contact or what to bring after release.</p>
             <textarea id={fieldId} autoFocus className="input-ledger text-sm" maxLength={1000} rows={4}

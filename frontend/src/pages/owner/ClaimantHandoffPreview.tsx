@@ -1,3 +1,4 @@
+import { AssetMetadataDetails } from "../../components/AssetDetails";
 import { useEffect, useId, useRef, useState } from "react";
 import type { OwnerDocument, OwnerEstateResponse } from "../../types";
 import { humanLabel } from "../../utils/labels";
@@ -72,6 +73,7 @@ export function ClaimantHandoffPreview({ data, documents, onClose, onFix }: {
                       {linked.map((file) => <li key={file.document_id}>{file.filename || humanLabel(file.document_type)}</li>)}
                       <li>Death certificate from the approved release request</li>
                     </ul>
+                    <div className="mt-2"><AssetMetadataDetails asset={asset} /></div>
                     <p className="mt-2 whitespace-pre-wrap break-words"><strong>Handoff instructions</strong> · {asset.handoff_note || "None recorded."}</p>
                   </>
                 )}

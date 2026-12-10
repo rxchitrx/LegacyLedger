@@ -98,11 +98,23 @@ def process_claim_lifecycle() -> tuple[int, int]:
         return lapsed_count, cur.rowcount
 
 
+def cleanup_auth_state() -> tuple[int, int]:
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM user_session WHERE expires_at <= NOW()")
+        sessions = cur.rowcount
+        cur.execute("DELETE FROM login_attempt WHERE attempted_at <= NOW() - INTERVAL '1 day'")
+        return sessions, cur.rowcount
+
+
 def run_once() -> None:
     count = process_due_releases()
     lapsed, archived = process_claim_lifecycle()
     retry_claimant_proof_cleanup()
-    log.info("Poll cycle complete (released=%d, lapsed=%d, archived=%d)", count, lapsed, archived)
+    sessions, attempts = cleanup_auth_state()
+    log.info(
+        "Poll cycle complete (released=%d, lapsed=%d, archived=%d, expired_sessions=%d, stale_login_attempts=%d)",
+        count, lapsed, archived, sessions, attempts,
+    )
 
 
 def main() -> None:

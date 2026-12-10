@@ -19,15 +19,17 @@ def purge_claimant_proof(document_id: int) -> None:
             if not cur.fetchone():
                 return
 
-            versions = get_mongo_db()["file_versions"]
+            mongo = get_mongo_db()
+            versions = mongo["file_versions"]
             query = {"pg_document_id": document_id}
             for version in versions.find(query, {"vault_object_id": 1}):
                 if version.get("vault_object_id"):
                     delete_object(version["vault_object_id"])
             versions.delete_many(query)
+            mongo["extraction_candidates"].delete_many(query)
             cur.execute("DELETE FROM claimant_proof_cleanup WHERE document_id = %s", (document_id,))
     except (OSError, PyMongoError, psycopg.Error):
-        log.exception("Claim proof %s cleanup will be retried", document_id)
+        log.exception("Vault document %s cleanup will be retried", document_id)
 
 
 def retry_claimant_proof_cleanup() -> None:

@@ -1,3 +1,4 @@
+import { AssetMetadataDetails, AssetMetadataInputs, emptyAssetMetadata } from "../../components/AssetDetails";
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Edit3, Plus, Check, X, Users, ShieldCheck, Percent, List, GitFork } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -44,6 +45,7 @@ export function OwnerEstatePage() {
   // Inline edit asset state
   const [editingAssetId, setEditingAssetId] = useState<number | null>(null);
   const [editAssetType, setEditAssetType] = useState<string>("");
+  const [editMetadata, setEditMetadata] = useState(emptyAssetMetadata);
   const [editHandoffNote, setEditHandoffNote] = useState("");
   const [editAccountMask, setEditAccountMask] = useState<string>("");
 
@@ -175,6 +177,7 @@ export function OwnerEstatePage() {
     setEditAssetType(asset.asset_type);
     setEditAccountMask(asset.account_mask);
     setEditHandoffNote(asset.handoff_note || "");
+    setEditMetadata({ branch_name: asset.branch_name, value_band: asset.value_band, maturity_date: asset.maturity_date });
   };
 
   const handleSaveEdit = async (asset: OwnerAsset) => {
@@ -185,6 +188,7 @@ export function OwnerEstatePage() {
       await api.updateAsset(asset.asset_id, {
         asset_type: editAssetType !== asset.asset_type ? editAssetType : undefined,
         account_mask: accountMask !== asset.account_mask ? accountMask : undefined,
+        ...editMetadata,
         handoff_note: editHandoffNote.trim() || null,
       });
       setEditingAssetId(null);
@@ -608,6 +612,7 @@ export function OwnerEstatePage() {
                         className="input-ledger font-mono text-xs py-1.5"
                       />
                     </div>
+                    <AssetMetadataInputs value={editMetadata} onChange={setEditMetadata} />
                     <label className="block w-full text-xs">Handoff Instructions
                       <textarea className="input-ledger mt-1" rows={3} maxLength={1000}
                         value={editHandoffNote} onChange={(event) => setEditHandoffNote(event.target.value)} />
@@ -635,13 +640,14 @@ export function OwnerEstatePage() {
                 {isExpanded && (
                   <div className="border-t border-[#E4E4E7] bg-[#FAFAFA]">
                     <div className="flex flex-wrap items-start justify-between gap-2 border-b border-zinc-200 px-5 py-3">
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-2">
+                        <AssetMetadataDetails asset={asset} showEmpty />
                         <h3 className="text-sm font-semibold">Handoff Instructions</h3>
                         <p className="mt-1 whitespace-pre-wrap break-words text-xs text-zinc-600">
                           {asset.handoff_note || "No instructions recorded."}
                         </p>
                       </div>
-                      {!isFrozen && !isEditing && <button type="button" className="btn-secondary text-xs" onClick={() => startEdit(asset)}>Edit instructions</button>}
+                      {!isFrozen && !isEditing && <button type="button" className="btn-secondary text-xs" onClick={() => startEdit(asset)}>Edit details</button>}
                     </div>
                     {/* Tab Strip */}
                     <div className="flex border-b border-[#E4E4E7] bg-white px-5 gap-6 overflow-x-auto">

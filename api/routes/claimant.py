@@ -3,14 +3,15 @@ import logging
 from pathlib import Path
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from PIL import Image
 import psycopg
 from pymongo.errors import PyMongoError
 import pymupdf
 from pydantic import BaseModel, Field
 
-from legacyledger.auth import get_current_user
+from legacyledger.auth import get_current_user, lock_active_account
+from legacyledger.config import COOKIE_NAME
 from legacyledger.db import get_mongo_db, get_pg_conn, make_actor_ref, write_audit
 
 from legacyledger.extraction.extractor import MAX_UPLOAD_BYTES
@@ -34,6 +35,7 @@ EDITABLE_CHECKLIST_STATES = {"PENDING", "IN_PROGRESS"}
 
 
 def _lock_workflow(cur, workflow_id: int, user: dict) -> str:
+    lock_active_account(cur, user["account_id"])
     cur.execute(
         """
         SELECT w.status FROM workflow w JOIN workflow_permission wp USING (workflow_id)
@@ -85,6 +87,7 @@ def get_my_claimant_assets(user: dict = Depends(get_current_user)):
             SELECT v.claimant_name, v.asset_id, v.asset_type, v.account_mask,
                    v.institution_name, v.workflow_id, v.workflow_status, v.access_mode,
                    pr.claim_route, owner.display_name AS owner_name, a.handoff_note,
+                   a.branch_name, a.value_band, a.maturity_date,
                    COALESCE(r.veto_deadline_at, r.verified_at) AS released_at,
                    (SELECT COUNT(*) FROM checklist_item ci
                     WHERE ci.workflow_id = v.workflow_id AND ci.status IN ('COMPLETED', 'WAIVED')) AS resolved_items,
@@ -230,6 +233,7 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
             SELECT w.workflow_id, w.status, pr.version AS rule_version, pr.claim_route,
                    scoped.access_mode, w.dispute_note, w.resolution_note, w.lapse_reason,
                    a.asset_id, a.asset_type, a.account_mask, scoped.institution_name, a.handoff_note,
+                   a.branch_name, a.value_band, a.maturity_date,
                    owner.display_name AS owner_name, r.request_id AS release_request_id,
                    COALESCE(r.veto_deadline_at, r.verified_at) AS released_at, e.status AS vault_status
             FROM workflow w
@@ -578,29 +582,171 @@ def get_my_audit_log(user: dict = Depends(get_current_user)):
         return {"actor_ref": actor_ref, "events": _rows_to_dicts(cur)}
 
 
-@router.post("/privacy/requests")
-def submit_privacy_request(payload: PrivacyRequestIn, user: dict = Depends(get_current_user)):
-    actor_ref = make_actor_ref(user["account_id"])
+def _lock_and_check_retention(cur, user):
+    person_id = user["person_id"]
+    active_states = ["PENDING", "IN_PROGRESS", "SUBMITTED_TO_INSTITUTION", "DISPUTED"]
+    if user["role"] == "CLAIMANT":
+        cur.execute(
+            """
+            SELECT w.status FROM workflow w JOIN workflow_permission wp USING (workflow_id)
+            WHERE wp.claimant_person_id = %s ORDER BY w.workflow_id FOR UPDATE OF w
+            """,
+            (person_id,),
+        )
+        return any(status in active_states for (status,) in cur.fetchall()), None
+
+    cur.execute("SELECT estate_id, status FROM estate_profile WHERE owner_person_id = %s FOR UPDATE", (person_id,))
+    vault = cur.fetchone()
+    if not vault or vault[1] not in ("PENDING_VERIFICATION", "RELEASE_APPROVED"):
+        return False, vault
+    if vault[1] == "PENDING_VERIFICATION":
+        return True, vault
+
+    cur.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM release_request r JOIN asset_release_notice n USING (request_id)
+            LEFT JOIN workflow w USING (notice_id)
+            WHERE r.estate_id = %s AND r.status = 'APPROVED'
+              AND (n.outcome = 'DEFERRED' OR w.status = ANY(%s))
+        )
+        """,
+        (vault[0], active_states),
+    )
+    return cur.fetchone()[0], vault
+
+
+def _erase_owner_data(cur, person_id, vault):
+    document_ids = []
+    if vault and vault[1] in ("ACTIVE", "DISPUTED"):
+        vault_id = vault[0]
+        cur.execute(
+            """
+            DELETE FROM document d WHERE d.uploader_person_id = %s
+              AND NOT EXISTS (SELECT 1 FROM release_request r WHERE r.certificate_document_id = d.document_id)
+            RETURNING document_id
+            """,
+            (person_id,),
+        )
+        document_ids = [row[0] for row in cur.fetchall()]
+        cur.execute(
+            """
+            SELECT a.asset_id FROM asset a WHERE a.estate_id = %s
+                AND NOT EXISTS (SELECT 1 FROM asset_release_notice n WHERE n.asset_id = a.asset_id)
+            """,
+            (vault_id,),
+        )
+        asset_ids = [row[0] for row in cur.fetchall()]
+        if asset_ids:
+            for table in ("document_asset", "nomination", "ownership_share", "designation", "asset"):
+                cur.execute(f"DELETE FROM {table} WHERE asset_id = ANY(%s)", (asset_ids,))
+        cur.execute(
+            """
+            DELETE FROM estate_profile e WHERE e.estate_id = %s
+              AND NOT EXISTS (SELECT 1 FROM release_request r WHERE r.estate_id = e.estate_id)
+              AND NOT EXISTS (SELECT 1 FROM asset a WHERE a.estate_id = e.estate_id)
+            """,
+            (vault_id,),
+        )
+
+    cur.execute(
+        """
+        UPDATE person p SET display_name = 'Erased User', contact_email = NULL, contact_phone = NULL
+        WHERE p.created_by_owner_id = %s AND p.account_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM nomination n WHERE p.person_id IN (n.nominee_person_id, n.appointee_person_id))
+          AND NOT EXISTS (SELECT 1 FROM ownership_share o WHERE o.person_id = p.person_id)
+          AND NOT EXISTS (SELECT 1 FROM designation d WHERE d.claimant_person_id = p.person_id)
+          AND NOT EXISTS (SELECT 1 FROM document d WHERE d.uploader_person_id = p.person_id)
+          AND NOT EXISTS (SELECT 1 FROM estate_profile e WHERE e.owner_person_id = p.person_id)
+          AND NOT EXISTS (SELECT 1 FROM release_request r WHERE r.claimant_person_id = p.person_id)
+          AND NOT EXISTS (SELECT 1 FROM workflow_permission wp WHERE wp.claimant_person_id = p.person_id)
+          AND NOT EXISTS (SELECT 1 FROM correction c WHERE c.claimant_person_id = p.person_id)
+        """,
+        (person_id,),
+    )
+    if vault:
+        cur.execute(
+            """
+            UPDATE notification n SET delivery_detail = 'Sent via SMTP'
+            FROM release_request r WHERE n.request_id = r.request_id AND r.estate_id = %s
+              AND n.channel = 'EMAIL' AND n.delivery_detail LIKE 'Sent via SMTP to %%'
+            """,
+            (vault[0],),
+        )
+    return document_ids
+
+
+def _execute_erasure(user, actor_ref, response):
+    person_id = user["person_id"]
+    account_id = user["account_id"]
     with get_pg_conn() as conn, conn.cursor() as cur:
-        if payload.request_type == "DATA_ERASURE":
+        lock_active_account(cur, account_id, exclusive=True)
+        blocked, vault = _lock_and_check_retention(cur, user)
+        if blocked:
+            write_audit(cur, "DPDP_ERASURE_BLOCKED_ACTIVE_WORKFLOW", actor_ref, "PERSON", str(person_id))
+            conn.commit()
+            raise HTTPException(
+                status_code=409,
+                detail="Erasure is blocked while an active claim or asset release requires retention.",
+            )
+
+        if user["role"] == "OWNER":
+            document_ids = _erase_owner_data(cur, person_id, vault)
+        else:
             cur.execute(
                 """
-                SELECT COUNT(*) FROM workflow w
-                JOIN workflow_permission wp ON wp.workflow_id = w.workflow_id
-                WHERE wp.claimant_person_id = %s
-                  AND w.status IN ('PENDING', 'IN_PROGRESS', 'SUBMITTED_TO_INSTITUTION', 'DISPUTED');
+                DELETE FROM document d WHERE d.uploader_person_id = %s
+                  AND d.document_type <> 'DEATH_CERTIFICATE'
+                  AND EXISTS (SELECT 1 FROM workflow_document wd WHERE wd.document_id = d.document_id)
+                  AND NOT EXISTS (SELECT 1 FROM release_request r WHERE r.certificate_document_id = d.document_id)
+                  AND NOT EXISTS (SELECT 1 FROM document_asset da WHERE da.document_id = d.document_id)
+                RETURNING document_id
                 """,
-                (user["person_id"],),
+                (person_id,),
             )
-            active_claims = cur.fetchone()[0]
-            if active_claims > 0:
-                write_audit(cur, "DPDP_ERASURE_BLOCKED_ACTIVE_WORKFLOW", actor_ref, "PERSON", str(user["person_id"]))
-                conn.commit()
-                raise HTTPException(
-                    status_code=409,
-                    detail="Erasure blocked: active claim workflow(s) require retention under DPDP purpose limitation.",
-                )
+            document_ids = [row[0] for row in cur.fetchall()]
 
+        cur.executemany(
+            "INSERT INTO claimant_proof_cleanup (document_id) VALUES (%s) ON CONFLICT DO NOTHING",
+            [(doc_id,) for doc_id in document_ids],
+        )
+        cur.execute("DELETE FROM user_session WHERE account_id = %s", (account_id,))
+        cur.execute(
+            "UPDATE person SET display_name = 'Erased User', contact_email = NULL, contact_phone = NULL WHERE person_id = %s",
+            (person_id,),
+        )
+        cur.execute(
+            """
+            UPDATE account SET is_erased = TRUE, password_hash = '!ERASED!',
+                username = 'erased_' || account_id || '_' || substr(md5(random()::text || clock_timestamp()::text), 1, 8)
+            WHERE account_id = %s
+            """,
+            (account_id,),
+        )
+        write_audit(cur, "DPDP_DATA_ERASURE_COMPLETED", actor_ref, "PERSON", str(person_id))
+        cur.execute(
+            """
+            SELECT event_id, action, occurred_at, target_type, target_ref FROM audit_event
+            WHERE actor_ref = %s ORDER BY event_id DESC LIMIT 50
+            """,
+            (actor_ref,),
+        )
+        recent_log = _rows_to_dicts(cur)
+    for doc_id in document_ids:
+        purge_claimant_proof(doc_id)
+    response.delete_cookie(COOKIE_NAME)
+    return {
+        "status": "erased", "erased": True, "request_type": "DATA_ERASURE",
+        "actor_ref": actor_ref, "recent_audit_log": recent_log, "export_bundle": None,
+    }
+
+
+@router.post("/privacy/requests")
+def submit_privacy_request(payload: PrivacyRequestIn, response: Response, user: dict = Depends(get_current_user)):
+    actor_ref = make_actor_ref(user["account_id"])
+    if payload.request_type == "DATA_ERASURE":
+        return _execute_erasure(user, actor_ref, response)
+    with get_pg_conn() as conn, conn.cursor() as cur:
         write_audit(cur, f"DPDP_{payload.request_type}_LOGGED", actor_ref, "PERSON", str(user["person_id"]))
         conn.commit()
 

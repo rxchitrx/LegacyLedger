@@ -23,6 +23,13 @@ HANDOFF_NOTES = {
 }
 
 
+ASSET_METADATA = {
+    1: ("HDFC Bank, Jayanagar Branch", "UNDER_5L", None),
+    2: ("CAMS Investor Service Centre, Bengaluru", "UNDER_5L", None),
+    3: ("HDFC Bank, Indiranagar Branch", "OVER_15L", "2028-06-30"),
+}
+
+
 def ensure_file(document_id, filename):
     versions = get_mongo_db()["file_versions"]
     data = (FIXTURES / filename).read_bytes()
@@ -110,23 +117,35 @@ def main():
                 files.append((document_id, filename))
             cur.execute("ALTER TABLE document_asset ENABLE TRIGGER trg_freeze_document_asset")
 
-        cur.execute("SELECT 1 FROM asset WHERE asset_id IN (1, 2) AND handoff_note IS NULL")
+        cur.execute("""
+            SELECT 1 FROM asset WHERE asset_id IN (1, 2)
+            AND (handoff_note IS NULL OR branch_name IS NULL OR value_band IS NULL)
+        """)
         if cur.fetchone():
+            # Rollback restores the trigger too if any update or re-enable fails.
             cur.execute("ALTER TABLE asset DISABLE TRIGGER trg_freeze_asset")
             for asset_id in (1, 2):
-                cur.execute(
-                    "UPDATE asset SET handoff_note = %s WHERE asset_id = %s AND handoff_note IS NULL",
-                    (HANDOFF_NOTES[asset_id], asset_id),
-                )
+                cur.execute("""
+                    UPDATE asset SET handoff_note = COALESCE(handoff_note, %s),
+                        branch_name = COALESCE(branch_name, %s),
+                        value_band = COALESCE(value_band, %s),
+                        maturity_date = COALESCE(maturity_date, %s)
+                    WHERE asset_id = %s
+                      AND (handoff_note IS NULL OR branch_name IS NULL OR value_band IS NULL)
+                """, (HANDOFF_NOTES[asset_id], *ASSET_METADATA[asset_id], asset_id))
             cur.execute("ALTER TABLE asset ENABLE TRIGGER trg_freeze_asset")
 
         cur.execute("""
-            UPDATE asset SET handoff_note = %s FROM estate_profile e
+            UPDATE asset SET handoff_note = COALESCE(handoff_note, %s),
+                branch_name = COALESCE(branch_name, %s), value_band = COALESCE(value_band, %s),
+                maturity_date = COALESCE(maturity_date, %s)
+            FROM estate_profile e
             JOIN person p ON p.person_id = e.owner_person_id JOIN account acc USING (account_id)
             WHERE asset.estate_id = e.estate_id AND e.is_demo AND acc.username = 'priya.owner'
               AND asset.asset_id = 3 AND asset.account_mask = 'XXXX-XXXX-7771'
-              AND asset.handoff_note IS NULL AND e.status IN ('ACTIVE', 'DISPUTED')
-        """, (HANDOFF_NOTES[3],))
+              AND e.status IN ('ACTIVE', 'DISPUTED')
+              AND (handoff_note IS NULL OR branch_name IS NULL OR value_band IS NULL OR maturity_date IS NULL)
+        """, (HANDOFF_NOTES[3], *ASSET_METADATA[3]))
 
     for document_id, filename in files:
         ensure_file(document_id, filename)

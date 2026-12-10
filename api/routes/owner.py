@@ -1,3 +1,6 @@
+from datetime import date
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, SecretStr, field_validator
 import psycopg
@@ -5,10 +8,11 @@ import re
 
 from psycopg import sql
 
-from legacyledger.auth import get_current_user
+from legacyledger.auth import get_current_user, lock_active_account
 from legacyledger.estate import EDITABLE_ESTATE_STATUSES, lock_editable_estate, require_estate_assets
 from legacyledger.config import HMAC_KEY
 from legacyledger.db import get_pg_conn, make_actor_ref, write_audit
+from legacyledger.notifications import alert_transport_status, dispatch_safety_alerts
 
 router = APIRouter(prefix="/owner", tags=["Owner Portal"])
 
@@ -33,27 +37,34 @@ def _clean_optional_note(value):
     return cleaned or None
 
 
-class AssetCreateIn(BaseModel):
+class AssetMetadataIn(BaseModel):
     handoff_note: str | None = Field(None, max_length=1000)
+    branch_name: str | None = Field(None, max_length=160)
+    value_band: Literal["UNDER_5L", "BETWEEN_5L_15L", "OVER_15L", "UNKNOWN"] | None = None
+    maturity_date: date | None = None
+
+    @field_validator("handoff_note", "branch_name", mode="before")
+    @classmethod
+    def clean_optional_text(cls, value):
+        return _clean_optional_note(value)
+
+    @field_validator("maturity_date", mode="before")
+    @classmethod
+    def require_calendar_date(cls, value):
+        if value is not None and not (isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)):
+            raise ValueError("Use a date in YYYY-MM-DD format.")
+        return value
+
+
+class AssetCreateIn(AssetMetadataIn):
     institution_id: int
     asset_type: str = Field(..., min_length=2)
-    raw_identifier: str = Field(..., min_length=4, description="Masked on display; hashed via pgcrypto HMAC-SHA-256")
-
-    @field_validator("handoff_note", mode="before")
-    @classmethod
-    def clean_handoff_note(cls, value):
-        return _clean_optional_note(value)
+    raw_identifier: str = Field(..., min_length=4, description="Masked on display and hashed at rest")
 
 
-class AssetUpdateIn(BaseModel):
-    handoff_note: str | None = Field(None, max_length=1000)
+class AssetUpdateIn(AssetMetadataIn):
     asset_type: str | None = None
     account_mask: str | None = None
-
-    @field_validator("handoff_note", mode="before")
-    @classmethod
-    def clean_handoff_note(cls, value):
-        return _clean_optional_note(value)
 
 
 class OwnershipShareIn(BaseModel):
@@ -81,6 +92,7 @@ def _rows_to_dicts(cur) -> list[dict]:
 @router.post("/estate")
 def setup_estate(user: dict = Depends(_require_owner)):
     with get_pg_conn() as conn, conn.cursor() as cur:
+        lock_active_account(cur, user["account_id"])
         cur.execute(
             "INSERT INTO estate_profile (owner_person_id) VALUES (%s) "
             "ON CONFLICT (owner_person_id) DO NOTHING RETURNING estate_id",
@@ -115,6 +127,7 @@ def get_owner_estate(user: dict = Depends(_require_owner)):
             """
             SELECT a.asset_id, a.estate_id, a.institution_id, i.name AS institution_name,
                    a.asset_type, a.account_mask, a.documentation_status, a.handoff_note,
+                   a.branch_name, a.value_band, a.maturity_date,
                    EXISTS (SELECT 1 FROM document_asset da WHERE da.asset_id = a.asset_id) AS has_documents,
                    EXISTS (SELECT 1 FROM designation d WHERE d.asset_id = a.asset_id) AS has_claimant,
                    EXISTS (
@@ -217,11 +230,14 @@ def create_asset(payload: AssetCreateIn, user: dict = Depends(_require_owner)):
 
             cur.execute(
                 """
-                INSERT INTO asset (estate_id, institution_id, asset_type, account_mask, identifier_hash, documentation_status, handoff_note)
-                VALUES (%s, %s, %s, %s, encode(hmac(%s, %s, 'sha256'), 'hex'), 'INCOMPLETE_DOCUMENTATION', %s)
+                INSERT INTO asset (estate_id, institution_id, asset_type, account_mask, identifier_hash,
+                                   documentation_status, handoff_note, branch_name, value_band, maturity_date)
+                VALUES (%s, %s, %s, %s, encode(hmac(%s, %s, 'sha256'), 'hex'),
+                        'INCOMPLETE_DOCUMENTATION', %s, %s, %s, %s)
                 RETURNING asset_id, account_mask;
                 """,
-                (estate_id, payload.institution_id, payload.asset_type, mask, identifier, HMAC_KEY, payload.handoff_note),
+                (estate_id, payload.institution_id, payload.asset_type, mask, identifier, HMAC_KEY,
+                 payload.handoff_note, payload.branch_name, payload.value_band, payload.maturity_date),
             )
             asset_id, saved_mask = cur.fetchone()
             write_audit(cur, "ASSET_CREATED", make_actor_ref(user["account_id"]), "ASSET", str(asset_id))
@@ -264,11 +280,16 @@ def update_asset(asset_id: int, payload: AssetUpdateIn, user: dict = Depends(_re
                 UPDATE asset
                 SET asset_type = COALESCE(%s, asset_type),
                     account_mask = COALESCE(%s, account_mask),
-                    handoff_note = CASE WHEN %s THEN %s ELSE handoff_note END
+                    handoff_note = CASE WHEN %s THEN %s ELSE handoff_note END,
+                    branch_name = CASE WHEN %s THEN %s ELSE branch_name END,
+                    value_band = CASE WHEN %s THEN %s ELSE value_band END,
+                    maturity_date = CASE WHEN %s THEN %s ELSE maturity_date END
                 WHERE asset_id = %s;
                 """,
                 (payload.asset_type, payload.account_mask, "handoff_note" in payload.model_fields_set,
-                 payload.handoff_note, asset_id),
+                 payload.handoff_note, "branch_name" in payload.model_fields_set, payload.branch_name,
+                 "value_band" in payload.model_fields_set, payload.value_band,
+                 "maturity_date" in payload.model_fields_set, payload.maturity_date, asset_id),
             )
             write_audit(cur, "ASSET_UPDATED", make_actor_ref(user["account_id"]), "ASSET", str(asset_id))
             conn.commit()
@@ -527,3 +548,77 @@ def create_person(payload: PersonIn, user: dict = Depends(_require_owner)):
         person_id = cur.fetchone()[0]
         write_audit(cur, "PERSON_CREATED", make_actor_ref(user["account_id"]), "PERSON", str(person_id))
     return {"person_id": person_id, "display_name": payload.display_name, "role": role}
+
+
+class AlertSettingsIn(BaseModel):
+    contact_email: str | None = Field(None, max_length=254)
+    contact_phone: str | None = Field(None, max_length=30)
+
+    @field_validator("contact_email", "contact_phone", mode="before")
+    @classmethod
+    def clean_contacts(cls, value):
+        return _clean_optional_note(value)
+
+    @field_validator("contact_email")
+    @classmethod
+    def validate_email(cls, value):
+        if value and not re.fullmatch(r"[^\s@<>,;]+@[^\s@<>,;.]+(?:\.[^\s@<>,;.]+)+", value):
+            raise ValueError("Enter a valid alert email address.")
+        return value
+
+    @field_validator("contact_phone")
+    @classmethod
+    def validate_phone(cls, value):
+        if value and (
+            not re.fullmatch(r"\+?[0-9 ()-]+", value) or not 7 <= sum(ch.isdigit() for ch in value) <= 15
+        ):
+            raise ValueError("Enter a phone number with 7 to 15 digits.")
+        return value
+
+
+@router.get("/alert-settings")
+def get_alert_settings(user: dict = Depends(_require_owner)):
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT contact_email, contact_phone FROM person WHERE person_id = %s", (user["person_id"],))
+        email, phone = cur.fetchone()
+    return {"contact_email": email, "contact_phone": phone, **alert_transport_status()}
+
+
+@router.patch("/alert-settings")
+def update_alert_settings(payload: AlertSettingsIn, user: dict = Depends(_require_owner)):
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        lock_active_account(cur, user["account_id"])
+        cur.execute("SELECT status FROM estate_profile WHERE owner_person_id = %s FOR UPDATE", (user["person_id"],))
+        vault = cur.fetchone()
+        if vault and vault[0] in ("RELEASE_APPROVED", "ARCHIVED"):
+            raise HTTPException(status_code=409, detail="Alert contacts are locked after asset release.")
+        cur.execute(
+            """
+            UPDATE person SET contact_email = CASE WHEN %s THEN %s ELSE contact_email END,
+                contact_phone = CASE WHEN %s THEN %s ELSE contact_phone END
+            WHERE person_id = %s RETURNING contact_email, contact_phone
+            """,
+            ("contact_email" in payload.model_fields_set, payload.contact_email,
+             "contact_phone" in payload.model_fields_set, payload.contact_phone, user["person_id"]),
+        )
+        email, phone = cur.fetchone()
+        write_audit(cur, "ALERT_SETTINGS_UPDATED", make_actor_ref(user["account_id"]), "PERSON", str(user["person_id"]))
+    return {"contact_email": email, "contact_phone": phone, **alert_transport_status()}
+
+
+@router.post("/alert-settings/test")
+def test_safety_alert(user: dict = Depends(_require_owner)):
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        lock_active_account(cur, user["account_id"])
+        cur.execute(
+            "SELECT display_name, contact_email, contact_phone FROM person WHERE person_id = %s", (user["person_id"],),
+        )
+        name, email, phone = cur.fetchone()
+
+    results = dispatch_safety_alerts(
+        owner_name=name, contact_email=email, contact_phone=phone, request_id=None,
+        claimant_name=None, veto_deadline_at=None, is_test=True,
+    )
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        write_audit(cur, "SAFETY_ALERT_TESTED", make_actor_ref(user["account_id"]), "PERSON", str(user["person_id"]))
+    return {"results": results}

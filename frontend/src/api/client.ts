@@ -1,4 +1,7 @@
 import type {
+  AlertOutcome,
+  AlertSettings,
+  AssetMetadata,
   AuditLogResponse,
   AuthUser,
   ClaimantAssetRow,
@@ -7,6 +10,7 @@ import type {
   Person,
   ClaimantEstateOption,
   ClaimantReleaseRequest,
+  DocumentVersion,
   ExtractionCandidate,
   OwnerDocument,
   OwnerEstateResponse,
@@ -64,8 +68,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function fetchDocument(documentId: number, inline = false, signal?: AbortSignal) {
-  const query = inline ? "?inline=true" : "";
+export async function fetchDocument(documentId: number, inline = false, signal?: AbortSignal, versionId?: string | null) {
+  const params = new URLSearchParams();
+  if (inline) params.set("inline", "true");
+  if (versionId) params.set("version_id", versionId);
+  const query = params.size ? `?${params}` : "";
   const res = await fetch(`${API_BASE_URL}/documents/${documentId}/download${query}`, {
     credentials: "include",
     signal,
@@ -77,8 +84,8 @@ export async function fetchDocument(documentId: number, inline = false, signal?:
   return res;
 }
 
-export async function downloadDocument(documentId: number, fallbackFilename?: string): Promise<void> {
-  const res = await fetchDocument(documentId);
+export async function downloadDocument(documentId: number, fallbackFilename?: string, versionId?: string | null): Promise<void> {
+  const res = await fetchDocument(documentId, false, undefined, versionId);
   const disposition = res.headers.get("Content-Disposition") || "";
   const match = disposition.match(/(?:^|;)\s*filename="([^"]*)"/i);
   const extended = disposition.match(/filename\*=UTF-8''([^;]+)/i);
@@ -108,12 +115,12 @@ export const api = {
   setupEstate: () => request<OwnerEstateResponse>("/owner/estate", { method: "POST" }),
   removeDesignation: (assetId: number, claimantId: number) =>
     request(`/owner/assets/${assetId}/designations/${claimantId}`, { method: "DELETE" }),
-  createAsset: (payload: { institution_id: number; asset_type: string; raw_identifier: string; handoff_note?: string | null }) =>
+  createAsset: (payload: { institution_id: number; asset_type: string; raw_identifier: string; handoff_note?: string | null } & Partial<AssetMetadata>) =>
     request<{ asset_id: number }>("/owner/assets", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  updateAsset: (assetId: number, payload: { asset_type?: string; account_mask?: string; handoff_note?: string | null }) =>
+  updateAsset: (assetId: number, payload: { asset_type?: string; account_mask?: string; handoff_note?: string | null } & Partial<AssetMetadata>) =>
     request(`/owner/assets/${assetId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
@@ -183,6 +190,17 @@ export const api = {
     }),
 
   // Release & Veto
+  listDocumentVersions: (documentId: number) =>
+    request<DocumentVersion[]>(`/owner/documents/${documentId}/versions`),
+  uploadDocumentVersion: (documentId: number, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return request<DocumentVersion>(`/owner/documents/${documentId}/versions`, { method: "POST", body });
+  },
+  getAlertSettings: () => request<AlertSettings>("/owner/alert-settings"),
+  saveAlertSettings: (payload: Pick<AlertSettings, "contact_email" | "contact_phone">) =>
+    request<AlertSettings>("/owner/alert-settings", { method: "PATCH", body: JSON.stringify(payload) }),
+  testSafetyAlert: () => request<{ results: AlertOutcome[] }>("/owner/alert-settings/test", { method: "POST" }),
   getOwnerReleaseAlerts: () => request<OwnerReleaseAlert[]>("/owner/release-alerts"),
   vetoReleaseRequest: async (requestId: number) => {
     const result = await request<{ status: string; request_id: number; estate_status: string }>(
@@ -242,6 +260,7 @@ export const api = {
   submitPrivacyRequest: (payload: { request_type: "DATA_ERASURE" | "DATA_EXPORT"; reason: string }) =>
     request<{
       status: string;
+      erased?: boolean;
       request_type: string;
       actor_ref: string;
       recent_audit_log: unknown[];

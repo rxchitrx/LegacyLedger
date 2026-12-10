@@ -1,18 +1,24 @@
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from api.routes import claimant, documents, owner, qa, release
-from legacyledger.auth import (
-    create_session,
-    delete_session,
-    get_current_user,
-    verify_credentials,
-)
+from legacyledger.auth import delete_session, get_current_user, sign_in
 from legacyledger.config import COOKIE_NAME, COOKIE_SECURE, SESSION_TTL_HOURS
-from legacyledger.db import get_mongo_db, get_pg_conn, make_actor_ref, write_audit
+from legacyledger.db import close_pg_pools, get_mongo_db, get_pg_conn
 
-app = FastAPI(title="LegacyLedger API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        yield
+    finally:
+        close_pg_pools()
+
+
+app = FastAPI(title="LegacyLedger API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -29,15 +35,8 @@ class LoginIn(BaseModel):
 
 
 @app.post("/auth/login", tags=["Authentication"])
-def login(payload: LoginIn, response: Response):
-    user = verify_credentials(payload.username, payload.password)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid username or password")
-
-    token = create_session(user["account_id"])
-    with get_pg_conn() as conn, conn.cursor() as cur:
-        write_audit(cur, "USER_SIGNED_IN", make_actor_ref(user["account_id"]), "ACCOUNT", str(user["account_id"]))
-        conn.commit()
+def login(payload: LoginIn, request: Request, response: Response):
+    user, token = sign_in(payload.username, payload.password, request.client.host if request.client else "unknown")
 
     response.set_cookie(
         key=COOKIE_NAME,
