@@ -16,6 +16,9 @@ DEMO_AUTO_VERIFY = os.getenv("DEMO_AUTO_VERIFY", "true").lower() == "true"
 LAPSE_DAYS = int(os.getenv("LAPSE_DAYS", "180"))
 SESSION_TTL_HOURS = int(os.getenv("SESSION_TTL_HOURS", "24"))
 COOKIE_NAME = "ll_session"
+EMBEDDING_BACKEND = os.getenv("EMBEDDING_BACKEND", "auto").strip().lower()
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "intfloat/multilingual-e5-small").strip()
+EMBEDDING_CACHE_DIR = os.getenv("EMBEDDING_CACHE_DIR", "").strip() or None
 ZAI_API_KEY = os.getenv("ZAI_API_KEY", "").strip()
 ZAI_BASE_URL = os.getenv("ZAI_BASE_URL", "https://api.z.ai/api/paas/v4/chat/completions").strip()
 ZAI_MODEL = os.getenv("ZAI_MODEL", "glm-5.3-flash").strip()

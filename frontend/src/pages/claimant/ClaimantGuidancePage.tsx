@@ -64,6 +64,9 @@ export function ClaimantGuidancePage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <h1 className="text-2xl font-semibold tracking-tight">Claim guidance</h1>
+        <p className="mt-1 text-sm text-[#52525B]">
+          Ask in English, Hindi, Hinglish, Marathi, Tamil, Telugu, Kannada, or Bengali.
+        </p>
       </div>
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -82,7 +85,7 @@ export function ClaimantGuidancePage() {
                 rows={3}
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Ask about forms, documents, deadlines, or who can file a claim..."
+                placeholder="Ask about asset claim forms, documents, or deadlines…"
                 className="input-ledger text-sm"
               />
             </div>
@@ -149,9 +152,22 @@ export function ClaimantGuidancePage() {
                 <p className="card-ledger p-5 text-sm">{result.answer_summary}</p>
               ) : (
                 <section aria-label="Matching guidance" className="space-y-3">
+                  {result.retrieval_info?.backend && (
+                    <p className="text-xs text-[#52525B]" title={result.retrieval_info.model ?? undefined}>
+                      Query language · <span className="capitalize">{result.retrieval_info.detected_language}</span>
+                      {result.retrieval_info.backend === "hash" && " · Offline search"}
+                    </p>
+                  )}
                   {result.citations.map((citation) => (
                     <article key={citation.chunk_id} className="card-ledger p-5 space-y-2">
-                      <h2 className="text-sm font-semibold">{citation.section_ref}</h2>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-sm font-semibold">{citation.section_ref}</h2>
+                        {citation.match_type && (
+                          <span className="border border-[#E4E4E7] px-1.5 py-0.5 text-[10px] capitalize text-[#52525B]">
+                            {citation.match_type}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-sm leading-relaxed text-[#3F3F46]">{citation.content}</p>
                       <a
                         href={citation.source_url}

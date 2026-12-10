@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { BookOpen, ExternalLink, Globe, MessageSquare, Send, X } from "lucide-react";
 import { api } from "../api/client";
-import type { QACitation, QAWebSource } from "../types";
+import type { QAResponse } from "../types";
 
 const ASSET_CLASSES = [
   { value: "", label: "All topics" },
@@ -24,9 +24,10 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
-  mode?: "llm_grounded" | "pgvector_only";
-  citations?: QACitation[];
-  webSources?: QAWebSource[];
+  mode?: QAResponse["mode"];
+  citations?: QAResponse["citations"];
+  webSources?: QAResponse["web_sources"];
+  retrievalInfo?: QAResponse["retrieval_info"];
   note?: string;
   error?: boolean;
 }
@@ -180,6 +181,7 @@ export function GuidanceChatDrawer() {
         mode: res.mode,
         citations: res.citations,
         webSources: res.web_sources,
+        retrievalInfo: res.retrieval_info,
         note: res.note,
       };
       setMessages((prev) => [...prev, reply]);
@@ -229,7 +231,7 @@ export function GuidanceChatDrawer() {
               <div className="min-w-0">
                 <div className="text-xs font-semibold tracking-tight">LegacyLedger Assistant</div>
                 <div className="font-mono text-[10px] text-white/70 truncate">
-                  pgvector rules · app context · web search
+                  Asset vault and claim guidance
                 </div>
               </div>
             </div>
@@ -290,7 +292,7 @@ export function GuidanceChatDrawer() {
             {messages.length === 0 ? (
               <div className="space-y-3">
                 <p className="text-xs text-[#52525B] leading-relaxed">
-                  Ask anything about your asset vault, claim checklists, Indian bank/SEBI/IRDAI rules, or release status — grounded in PostgreSQL <code className="font-mono">pgvector</code> and live web search.
+                  Ask in English, Hindi, Hinglish, Marathi, Tamil, Telugu, Kannada, or Bengali.
                 </p>
                 <div className="space-y-1.5">
                   <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
@@ -330,12 +332,23 @@ export function GuidanceChatDrawer() {
                         <div className="pt-2 border-t border-[#E4E4E7] space-y-1.5">
                           <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
                             Regulatory Library ({m.citations.length})
+                            {m.retrievalInfo?.backend && (
+                              <span className="normal-case tracking-normal capitalize" title={m.retrievalInfo.model ?? undefined}>
+                                {" · "}{m.retrievalInfo.detected_language}
+                                {m.retrievalInfo.backend === "hash" && " · Offline search"}
+                              </span>
+                            )}
                           </div>
                           {m.citations.map((c) => (
                             <div key={c.chunk_id} className="bg-white border border-[#E4E4E7] p-2 space-y-0.5">
                               <div className="flex items-start justify-between gap-2">
                                 <span className="font-medium text-[11px] text-[#09090B]">
                                   {c.section_ref}
+                                  {c.match_type && (
+                                    <span className="ml-1.5 inline-block border border-[#E4E4E7] px-1 text-[9px] font-normal capitalize text-[#52525B]">
+                                      {c.match_type}
+                                    </span>
+                                  )}
                                 </span>
                                 {c.source_url && (
                                   <a
@@ -403,7 +416,7 @@ export function GuidanceChatDrawer() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about your asset vault, claim rules, or release status…"
+              placeholder="Ask about an asset, claim, or release…"
               maxLength={500}
               className="input-ledger text-xs py-2 flex-1"
             />

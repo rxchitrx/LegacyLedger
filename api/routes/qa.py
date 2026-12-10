@@ -12,24 +12,39 @@ from pydantic import BaseModel, Field
 from legacyledger.auth import get_current_user
 from legacyledger.config import ZAI_API_KEY, ZAI_BASE_URL, ZAI_MODEL, ZAI_WEB_SEARCH
 from legacyledger.db import get_pg_conn, make_actor_ref, write_audit
-from legacyledger.rag.embeddings import embed_text, to_pgvector_literal
+from legacyledger.nlp.query_normalizer import prepare_retrieval_query
+from legacyledger.rag.embeddings import embed_text, embedding_backend_info, neural_embedding_space, to_pgvector_literal
 
 log = logging.getLogger("legacyledger.qa")
 
 router = APIRouter(prefix="/qa", tags=["Cited Guidance Q&A (pgvector)"])
 AssetClass = Literal["BANK_ACCOUNT", "FIXED_DEPOSIT", "MUTUAL_FUND", "DEMAT_EQUITY", "INSURANCE", "PPF_EPF"]
 
-# Generic question scaffolding occurs across the whole library.
-_QUERY_FILLER = set(
-    "a an the how what when where who why which is are can do does i my we me our to for of in "
-    "on about if and or with please need needed require required should would will after upon "
-    "happens tell documents document claim claims process steps procedure work get take".split()
+# Calibrated on the 32 built-in passages with the pinned E5 export.
+_ONNX_MIN_SIMILARITY = 0.820
+_ONNX_WEAK_ENGLISH_MIN_SIMILARITY = 0.835
+_ONNX_TOP_BAND = 0.035
+_HASH_MIN_SIMILARITY = 0.200
+_HASH_TOP_BAND = 0.10
+_RRF_K = 4
+_LEXICAL_WEIGHT = 0.40
+_RANK_LIMIT = 5
+_CLAIM_INTENT_RE = re.compile(
+    r"\b(?:claims?|nominee|nominees|nomination|death|deceased|died|heirs?|"
+    r"passed away|succession|inheritance|probate|guardianship|court order|transmission|ombudsman)\b",
+    re.IGNORECASE,
+)
+_UNRELATED_BANKING_RE = re.compile(
+    r"\b(?:credit card (?:bills?|payments?)|bank (?:holidays?|opening hours|hours)|"
+    r"what time (?:does|do) (?:the |my )?banks? (?:open|close))\b",
+    re.IGNORECASE,
 )
 
 _PERSONAL_APP_QUERY_RE = re.compile(
     r"\b(my estate|my (?:asset )?vault|my assets?|my claims?|my nominees?|my documents?|missing on my|what is missing|"
     r"what'?s missing|what changed|did i add|check again|now what|status of my|my workflow|my checklist|"
-    r"my account|on my estate|ready for release|legacyledger|this app|this application|how do i use|veto window)\b",
+    r"my account|on my estate|ready for release|legacyledger|this app|this application|how do i use|veto window|"
+    r"(?:mera|mere|meri) (?:assets?|claims?|documents?|nominees?|vault))\b",
     re.IGNORECASE,
 )
 _OFF_TOPIC_OR_INJECTION_RE = re.compile(
@@ -379,8 +394,121 @@ def list_guidance_sources(user: dict = Depends(get_current_user)):
         ]
 
 
+def _retrieve_guidance(
+    question: str, prepared: dict, asset_class: AssetClass | None, top_k: int,
+) -> tuple[list[dict], dict]:
+    info = embedding_backend_info()
+    is_hash = info["backend"] == "hash"
+    space = neural_embedding_space()
+    has_claim_intent = _CLAIM_INTENT_RE.search(question) is not None
+    if not has_claim_intent and _UNRELATED_BANKING_RE.search(question):
+        return [], info
+
+    terms = prepared["fts_terms"]
+    # The legacy backend was calibrated on lexical tokens and requires a lexical match.
+    text = " ".join(terms) if is_hash else prepared["semantic_query"]
+    vector = embed_text(text, mode="query")
+    if not any(vector):
+        return [], info
+
+    if is_hash:
+        minimum, band = _HASH_MIN_SIMILARITY, _HASH_TOP_BAND
+    else:
+        minimum, band = _ONNX_MIN_SIMILARITY, _ONNX_TOP_BAND
+        # Generic English questions about banks or timing can be close to claim passages.
+        if prepared["language_info"]["language"] == "english" and not has_claim_intent:
+            minimum = _ONNX_WEAK_ENGLISH_MIN_SIMILARITY
+
+    keywords = " | ".join(terms)
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            WITH query AS (
+                SELECT to_tsquery('english', NULLIF(%s, '')) AS keywords,
+                       %s::vector AS embedding, %s::text AS space, %s::text AS asset_class
+            ), scored AS MATERIALIZED (
+                SELECT gc.chunk_id, gc.source_id, gs.version, gs.url, gc.asset_class,
+                       gc.section_ref, gc.content,
+                       1 - (vectors.embedding <=> query.embedding) AS similarity,
+                       CASE WHEN query.keywords IS NULL THEN 0.0 ELSE ts_rank(
+                           setweight(to_tsvector('english', gc.section_ref), 'A') ||
+                           setweight(to_tsvector('english', replace(gc.asset_class, '_', ' ')), 'B') ||
+                           setweight(to_tsvector('english', gc.content), 'C'),
+                           query.keywords
+                       ) END AS keyword_rank
+                FROM guidance_chunk gc
+                JOIN guidance_source gs USING (source_id)
+                CROSS JOIN query
+                CROSS JOIN LATERAL (
+                    SELECT CASE
+                        WHEN query.space IS NOT DISTINCT FROM gc.embedding_space THEN gc.embedding
+                        WHEN query.space IS NULL THEN gc.hash_embedding
+                    END AS embedding
+                ) vectors
+                WHERE gs.url IS NOT NULL
+                  AND (query.asset_class IS NULL OR gc.asset_class = query.asset_class)
+                  AND vector_norm(vectors.embedding) > 0
+            ), eligible AS (
+                SELECT * FROM scored
+                WHERE similarity >= GREATEST(%s, (SELECT max(similarity) FROM scored) - %s)
+                  AND (NOT %s OR keyword_rank > 0)
+            ), ranked AS (
+                SELECT *,
+                       row_number() OVER (ORDER BY similarity DESC, chunk_id) AS dense_rank,
+                       CASE WHEN keyword_rank > 0 THEN row_number() OVER (
+                           ORDER BY keyword_rank DESC, similarity DESC, chunk_id
+                       ) END AS lex_rank
+                FROM eligible
+            ), fused AS (
+                SELECT *,
+                       CASE WHEN dense_rank <= %s THEN 1.0 / (%s + dense_rank) ELSE 0 END AS dense_rrf,
+                       CASE WHEN lex_rank <= %s THEN %s / (%s + lex_rank) ELSE 0 END AS lex_rrf
+                FROM ranked
+            )
+            SELECT chunk_id, source_id, version, url, asset_class, section_ref, content, similarity,
+                   CASE WHEN dense_rrf = 0 THEN 'keyword'
+                        WHEN lex_rrf = 0 THEN 'semantic'
+                        ELSE 'hybrid' END
+            FROM fused
+            WHERE dense_rrf + lex_rrf > 0
+            ORDER BY dense_rrf + lex_rrf DESC, similarity DESC, chunk_id
+            LIMIT %s;
+            """,
+            (
+                keywords, to_pgvector_literal(vector), space, asset_class,
+                minimum, band, is_hash, _RANK_LIMIT, _RRF_K, _RANK_LIMIT, _LEXICAL_WEIGHT, _RRF_K, top_k,
+            ),
+        )
+        rows = cur.fetchall()
+
+    return [
+        {
+            "chunk_id": chunk_id,
+            "source_id": source_id,
+            "source_version": title,
+            "source_url": url,
+            "asset_class": asset,
+            "section_ref": section,
+            "content": content,
+            "similarity": round(float(similarity), 4),
+            "match_type": match_type,
+        }
+        for chunk_id, source_id, title, url, asset, section, content, similarity, match_type in rows
+    ], info
+
+
 @router.post("/ask")
 def ask_cited_guidance(payload: QaAskIn, user: dict = Depends(get_current_user)):
+    prepared = prepare_retrieval_query(payload.question)
+    language = prepared["language_info"]
+    retrieval_info = {
+        "backend": None,
+        "model": None,
+        "hybrid_rrf": True,
+        "detected_language": language["language"],
+        "script": language["script"],
+        "is_hinglish": language["is_hinglish"],
+    }
     if _OFF_TOPIC_OR_INJECTION_RE.search(payload.question):
         return {
             "question": payload.question,
@@ -389,67 +517,16 @@ def ask_cited_guidance(payload: QaAskIn, user: dict = Depends(get_current_user))
             "mode": "guardrail_refusal",
             "citations": [],
             "web_sources": [],
+            "retrieval_info": retrieval_info,
         }
 
-    terms = [
-        word for word in re.findall(r"[a-z0-9]+", payload.question.lower())
-        if len(word) > 1 and word not in _QUERY_FILLER
-    ]
-    if re.search(r"\bhow long\b|\bhow many days\b", payload.question, re.IGNORECASE):
-        terms.extend(("timeline", "deadline"))
     citations = []
     app_context = ""
+    if any(char.isalnum() for char in payload.question) and not _PERSONAL_APP_QUERY_RE.search(payload.question):
+        citations, info = _retrieve_guidance(payload.question, prepared, payload.asset_class, payload.top_k)
+        retrieval_info.update(backend=info["backend"], model=info["model"])
 
     with get_pg_conn() as conn, conn.cursor() as cur:
-        if terms and not _PERSONAL_APP_QUERY_RE.search(payload.question):
-            keywords = " | ".join(dict.fromkeys(terms))
-            query_vector = to_pgvector_literal(embed_text(" ".join(terms)))
-            cur.execute(
-                """
-                WITH query AS (
-                    SELECT to_tsquery('english', %s) AS keywords, %s::vector AS embedding
-                ), scored AS (
-                    SELECT gc.chunk_id, gc.source_id, gs.version, gs.url, gc.asset_class,
-                           gc.section_ref, gc.content,
-                           1 - (gc.embedding <=> query.embedding) AS similarity,
-                           ts_rank(
-                               setweight(to_tsvector('english', gc.section_ref), 'A') ||
-                               setweight(to_tsvector('english', replace(gc.asset_class, '_', ' ')), 'B') ||
-                               setweight(to_tsvector('english', gc.content), 'C'),
-                               query.keywords
-                           ) AS keyword_rank
-                    FROM guidance_chunk gc
-                    JOIN guidance_source gs ON gs.source_id = gc.source_id
-                    CROSS JOIN query
-                    WHERE gs.url IS NOT NULL AND (%s::text IS NULL OR gc.asset_class = %s)
-                ), ranked AS (
-                    SELECT *, similarity + 0.8 * keyword_rank AS score
-                    FROM scored
-                    WHERE keyword_rank > 0 AND similarity >= 0.08
-                )
-                SELECT chunk_id, source_id, version, url, asset_class, section_ref, content, similarity
-                FROM ranked
-                WHERE score >= GREATEST(0.14, (SELECT max(score) FROM ranked) * 0.55)
-                ORDER BY score DESC, chunk_id
-                LIMIT %s;
-                """,
-                (keywords, query_vector, payload.asset_class, payload.asset_class, payload.top_k),
-            )
-            rows = cur.fetchall()
-            citations = [
-                {
-                    "chunk_id": chunk_id,
-                    "source_id": source_id,
-                    "source_version": title,
-                    "source_url": url,
-                    "asset_class": asset_class,
-                    "section_ref": section,
-                    "content": content,
-                    "similarity": round(float(similarity), 4),
-                }
-                for chunk_id, source_id, title, url, asset_class, section, content, similarity in rows
-            ]
-
         if ZAI_API_KEY:
             app_context = _build_role_scoped_context(cur, user)
 
@@ -482,4 +559,5 @@ def ask_cited_guidance(payload: QaAskIn, user: dict = Depends(get_current_user))
         "mode": mode,
         "citations": citations,
         "web_sources": web_sources,
+        "retrieval_info": retrieval_info,
     }

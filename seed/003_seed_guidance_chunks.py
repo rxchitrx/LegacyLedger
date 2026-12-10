@@ -8,7 +8,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from legacyledger.db import get_pg_conn
-from legacyledger.rag.embeddings import embed_text, to_pgvector_literal
+from legacyledger.rag.embeddings import (
+    embed_texts,
+    embedding_backend_info,
+    hash_embedding,
+    neural_embedding_space,
+    to_pgvector_literal,
+)
 
 
 # Each article contains short, independently searchable paraphrases.
@@ -167,7 +173,15 @@ LEGACY_VERSIONS = ("RBI-MasterDir-2025", "SEBI-CAS-2025", "IRDAI-Claims-2025")
 
 
 def seed() -> None:
-    count = 0
+    texts = [
+        f"{asset_class.replace('_', ' ')} {section_ref} {content}"
+        for _, _, passages in ARTICLES
+        for asset_class, section_ref, content in passages
+    ]
+    vectors = iter(embed_texts(texts, mode="passage"))
+    space = neural_embedding_space()
+    fallback_vectors = iter(hash_embedding(text) for text in texts) if space else None
+
     with get_pg_conn() as conn, conn.cursor() as cur:
         cur.execute("LOCK TABLE guidance_source IN SHARE ROW EXCLUSIVE MODE")
         cur.execute(
@@ -189,14 +203,17 @@ def seed() -> None:
                 source_id = cur.fetchone()[0]
 
             for asset_class, section_ref, content in passages:
-                embedding = to_pgvector_literal(embed_text(f"{asset_class.replace('_', ' ')} {section_ref} {content}"))
+                embedding = to_pgvector_literal(next(vectors))
+                fallback = to_pgvector_literal(next(fallback_vectors)) if fallback_vectors else None
                 cur.execute(
-                    "INSERT INTO guidance_chunk (source_id, asset_class, section_ref, content, embedding) "
-                    "VALUES (%s, %s, %s, %s, %s::vector)",
-                    (source_id, asset_class, section_ref, content, embedding),
+                    "INSERT INTO guidance_chunk "
+                    "(source_id, asset_class, section_ref, content, embedding, embedding_space, hash_embedding) "
+                    "VALUES (%s, %s, %s, %s, %s::vector, %s, %s::vector)",
+                    (source_id, asset_class, section_ref, content, embedding, space, fallback),
                 )
-                count += 1
-    print(f"Seeded {count} guidance passages from {len(ARTICLES)} official sources.")
+    info = embedding_backend_info()
+    print(f"Seeded {len(texts)} guidance passages from {len(ARTICLES)} official sources "
+          f"using {info['backend']} ({info['model']}).")
 
 
 if __name__ == "__main__":

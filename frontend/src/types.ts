@@ -318,6 +318,16 @@ export interface QACitation {
   section_ref: string;
   content: string;
   similarity: number;
+  match_type?: "hybrid" | "semantic" | "keyword";
+}
+
+export interface QARetrievalInfo {
+  backend: "onnx" | "hash" | null;
+  model: string | null;
+  hybrid_rrf: boolean;
+  detected_language: string;
+  script: string;
+  is_hinglish: boolean;
 }
 
 export interface QAWebSource {
@@ -330,7 +340,8 @@ export interface QAResponse {
   question?: string;
   answer_summary: string;
   note?: string;
-  mode?: "llm_grounded" | "pgvector_only";
+  mode?: "llm_grounded" | "pgvector_only" | "guardrail_refusal";
   citations: QACitation[];
   web_sources?: QAWebSource[];
+  retrieval_info?: QARetrievalInfo;
 }
