@@ -4,10 +4,11 @@ import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
-import { humanLabel } from "../../utils/labels";
+import { useI18n } from "../../i18n";
 import type { ReleaseSummaryResponse } from "../../types";
 
 export function ReleaseSummaryPage() {
+  const { t, label } = useI18n();
   const { user } = useAuth();
   const [data, setData] = useState<ReleaseSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -17,46 +18,46 @@ export function ReleaseSummaryPage() {
     api
       .getReleaseSummary()
       .then(setData)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load summary"))
+      .catch((err) => setError(err instanceof Error ? err.message : t("summary.loadError")))
       .finally(() => setLoading(false));
-  }, []);
+  }, [t]);
 
   return (
     <div>
       <div className="flex items-end justify-between border-b border-[#E4E4E7] pb-4 mb-6">
         <div>
           <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-            RELEASE SUMMARY
+            {t("summary.kicker")}
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight mt-1">Released Assets</h1>
+          <h1 className="text-2xl font-semibold tracking-tight mt-1">{t("summary.title")}</h1>
         </div>
       </div>
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
       {loading ? (
-        <div className="font-mono text-xs text-[#71717A]">LOADING RELEASE SUMMARY...</div>
+        <div className="font-mono text-xs text-[#71717A]">{t("summary.loading")}</div>
       ) : !data || data.items.length === 0 ? (
         <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
-          No release records available yet.
+          {t("summary.empty")}
         </div>
       ) : (
         <div className="card-ledger overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-[11px] uppercase tracking-wider text-[#52525B]">
-                <th className="py-3 px-4">Asset</th>
-                <th className="py-3 px-4">Institution</th>
-                <th className="py-3 px-4">Account Mask</th>
-                <th className="py-3 px-4">Release Outcome</th>
-                <th className="py-3 px-4">Claim Status</th>
+                <th className="py-3 px-4">{t("summary.colAsset")}</th>
+                <th className="py-3 px-4">{t("summary.colInstitution")}</th>
+                <th className="py-3 px-4">{t("summary.colAccountMask")}</th>
+                <th className="py-3 px-4">{t("summary.colOutcome")}</th>
+                <th className="py-3 px-4">{t("summary.colClaimStatus")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E4E4E7] text-sm">
               {data.items.map((item) => (
                 <tr key={`${item.asset_id}-${item.workflow_id ?? "none"}`} className="hover:bg-[#F8F8F9]">
                   <td className="py-3 px-4 font-medium">
-                    {humanLabel(item.asset_type)}
+                    {label(item.asset_type)}
                   </td>
                   <td className="py-3 px-4 text-[#52525B]">{item.institution_name}</td>
                   <td className="py-3 px-4 font-mono text-xs tabular-nums">{item.account_mask}</td>
@@ -73,7 +74,7 @@ export function ReleaseSummaryPage() {
                             to={`/claimant/workflows/${item.workflow_id}`}
                             className="font-mono text-xs underline hover:text-[#52525B]"
                           >
-                            Open Claim
+                            {t("summary.openClaim")}
                           </Link>
                         )}
                       </div>

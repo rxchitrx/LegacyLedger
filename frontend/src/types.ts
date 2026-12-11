@@ -1,3 +1,5 @@
+import type { WorkflowLanguage } from "./utils/languages";
+
 export type UserRole = "OWNER" | "CLAIMANT";
 
 export interface AuthUser {
@@ -328,6 +330,7 @@ export interface QARetrievalInfo {
   model: string | null;
   hybrid_rrf: boolean;
   detected_language: string;
+  response_language: WorkflowLanguage;
   script: string;
   is_hinglish: boolean;
 }
@@ -346,4 +349,14 @@ export interface QAResponse {
   citations: QACitation[];
   web_sources?: QAWebSource[];
   retrieval_info?: QARetrievalInfo;
+}
+
+
+export interface WorkflowExplanation {
+  workflow_id: number;
+  language: WorkflowLanguage;
+  mode: "llm_grounded" | "template_fallback";
+  explanation: string;
+  citations: QACitation[];
+  disclaimer: string;
 }

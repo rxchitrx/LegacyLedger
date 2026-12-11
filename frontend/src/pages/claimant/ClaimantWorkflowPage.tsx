@@ -1,7 +1,7 @@
 import { AssetMetadataDetails } from "../../components/AssetDetails";
 import { BranchClaimPacket, ClaimThresholdHint, OwnershipAndNominations } from "./BranchClaimPacket";
+import { ClaimWalkthroughCard } from "./ClaimWalkthroughCard";
 import { ClaimWorkflowDocuments } from "./ClaimWorkflowDocuments";
-import { releaseDate } from "../../components/DocumentPreviewModal";
 import React, { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, CheckSquare, Download, ExternalLink, Lock, Square } from "lucide-react";
@@ -9,15 +9,9 @@ import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { StepBar } from "../../components/StepBar";
-import { humanLabel } from "../../utils/labels";
+import { useI18n } from "../../i18n";
+import type { TranslationKey } from "../../i18n/translations/en";
 import type { ChecklistItem, WorkflowDetail } from "../../types";
-
-const WORKFLOW_STEPS = [
-  { label: "Unlocked", hint: "Released to you" },
-  { label: "Checklist", hint: "Gather forms & docs" },
-  { label: "Submitted", hint: "Filed at branch / portal" },
-  { label: "Settled", hint: "Funds or units transferred" },
-];
 
 function getWorkflowStep(status: string): number {
   if (status === "SETTLED") return 3;
@@ -26,43 +20,44 @@ function getWorkflowStep(status: string): number {
   return 1;
 }
 
-const TRANSITION_LABELS: Record<string, string> = {
-  IN_PROGRESS: "Start claim",
-  SUBMITTED_TO_INSTITUTION: "Mark as submitted",
-  SETTLED: "Mark as settled",
-  DISPUTED: "Pause — bank or family issue",
-  RESUMED: "Resume claim",
-  WITHDRAWN: "Close claim",
+const TRANSITION_KEYS: Record<string, TranslationKey> = {
+  IN_PROGRESS: "workflow.transStart",
+  SUBMITTED_TO_INSTITUTION: "workflow.transSubmitted",
+  SETTLED: "workflow.transSettled",
+  DISPUTED: "workflow.transDisputed",
+  RESUMED: "workflow.transResumed",
+  WITHDRAWN: "workflow.transWithdrawn",
 };
 
-const OFFICIAL_FORMS: Record<string, { label: string; url: string }> = {
+const OFFICIAL_FORMS: Record<string, { labelKey: TranslationKey; url: string }> = {
   BANK_ACCOUNT: {
-    label: "Claim Form (PDF)",
+    labelKey: "roadmap.formBank",
     url: "https://www.hdfc.bank.in/tamil/content/dam/hdfcbankpws/in/en/personal-banking/discover-products/nri-banking/forms-centre/nominee-based-deceased-claim-settlement.pdf",
   },
   FIXED_DEPOSIT: {
-    label: "Claim Form (PDF)",
+    labelKey: "roadmap.formBank",
     url: "https://www.hdfc.bank.in/tamil/content/dam/hdfcbankpws/in/en/personal-banking/discover-products/nri-banking/forms-centre/nominee-based-deceased-claim-settlement.pdf",
   },
   INSURANCE: {
-    label: "Claim Form A (PDF)",
+    labelKey: "roadmap.formInsurance",
     url: "https://www.licindia.in/documents/d/guest/3783",
   },
   MUTUAL_FUND: {
-    label: "AMFI Form-3 (PDF)",
+    labelKey: "roadmap.formMf",
     url: "https://www.amfiindia.com/uploads/FORM_3_Transmission_Request_Form_R_e7d0c07fb9.pdf",
   },
   DEMAT_EQUITY: {
-    label: "SEBI Framework (PDF)",
+    labelKey: "roadmap.formDemat",
     url: "https://www.sebi.gov.in/sebi_data/attachdocs/mar-2026/1773316942480.pdf",
   },
   PPF_EPF: {
-    label: "PPF Form-11 (PDF)",
+    labelKey: "roadmap.formPpf",
     url: "https://www.nsiindia.gov.in/writereaddata/FileUploads/FORM%2011.pdf",
   },
 };
 
 export function ClaimantWorkflowPage() {
+  const { t, label, checklistTitle, formatDate, formatTime } = useI18n();
   const { workflowId } = useParams<{ workflowId: string }>();
   const numericId = Number(workflowId);
 
@@ -78,6 +73,13 @@ export function ClaimantWorkflowPage() {
   const [proposedNote, setProposedNote] = useState<string>("");
   const [submittingNote, setSubmittingNote] = useState(false);
 
+  const workflowSteps = [
+    { label: t("workflow.step1Label"), hint: t("workflow.step1Hint") },
+    { label: t("workflow.step2Label"), hint: t("workflow.step2Hint") },
+    { label: t("workflow.step3Label"), hint: t("workflow.step3Hint") },
+    { label: t("workflow.step4Label"), hint: t("workflow.step4Hint") },
+  ];
+
   const loadWorkflow = async () => {
     if (!numericId) {
       setDetail(null);
@@ -92,7 +94,7 @@ export function ClaimantWorkflowPage() {
       );
     } catch (err) {
       setDetail(null);
-      setError(err instanceof Error ? err.message : "Failed to load claim");
+      setError(err instanceof Error ? err.message : t("workflow.loadError"));
     } finally {
       setLoading(false);
     }
@@ -111,7 +113,7 @@ export function ClaimantWorkflowPage() {
       await api.updateChecklistItem(numericId, item.item_id, nextStatus);
       await loadWorkflow();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update checklist item");
+      setError(err instanceof Error ? err.message : t("workflow.checklistError"));
     }
   };
 
@@ -123,10 +125,10 @@ export function ClaimantWorkflowPage() {
     try {
       await api.updateWorkflowStatus(numericId, selectedStatus, statusNote.trim() || undefined);
       setStatusNote("");
-      setNotice("Claim stage updated.");
+      setNotice(t("workflow.stageUpdated"));
       await loadWorkflow();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update claim stage");
+      setError(err instanceof Error ? err.message : t("workflow.stageUpdateError"));
     } finally {
       setUpdatingStatus(false);
     }
@@ -140,17 +142,17 @@ export function ClaimantWorkflowPage() {
     try {
       await api.appendCorrection(numericId, proposedNote.trim());
       setProposedNote("");
-      setNotice("Saved note to this claim.");
+      setNotice(t("workflow.noteSaved"));
       await loadWorkflow();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save note");
+      setError(err instanceof Error ? err.message : t("workflow.noteError"));
     } finally {
       setSubmittingNote(false);
     }
   };
 
   if (loading) {
-    return <div className="font-mono text-xs text-[#71717A]">LOADING CLAIM...</div>;
+    return <div className="font-mono text-xs text-[#71717A]">{t("workflow.loading")}</div>;
   }
 
   const officialForm = detail ? OFFICIAL_FORMS[detail.asset_type] : undefined;
@@ -162,7 +164,7 @@ export function ClaimantWorkflowPage() {
         className="inline-flex items-center gap-1.5 font-mono text-xs text-[#71717A] hover:text-[#09090B] mb-4"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
-        BACK TO MY CLAIMS
+        {t("workflow.backToClaims")}
       </Link>
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -175,12 +177,12 @@ export function ClaimantWorkflowPage() {
 
       {!detail ? (
         <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
-          Claim unavailable or access denied.
+          {t("workflow.unavailable")}
         </div>
       ) : (
         <>
           <StepBar
-            steps={WORKFLOW_STEPS}
+            steps={workflowSteps}
             currentStep={getWorkflowStep(detail.status)}
             failed={["DISPUTED", "WITHDRAWN", "LAPSED"].includes(detail.status)}
           />
@@ -188,22 +190,26 @@ export function ClaimantWorkflowPage() {
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E4E4E7] pb-4 mb-6">
             <div>
               <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-                CLAIM CHECKLIST
+                {t("workflow.kicker")}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-3">
                 <h1 className="text-2xl font-semibold tracking-tight">
-                  {detail.institution_name} — {humanLabel(detail.asset_type)}
+                  {detail.institution_name} — {label(detail.asset_type)}
                 </h1>
                 <StatusBadge status={detail.status} />
               </div>
               <div className="mt-1 font-mono text-xs text-[#71717A] tabular-nums">
                 {detail.account_mask}
-                {detail.claim_route && ` · ${humanLabel(detail.claim_route)}`}
+                {detail.claim_route && ` · ${label(detail.claim_route)}`}
               </div>
-              <p className="mt-2 text-sm text-zinc-600">From {detail.owner_name} · Released {releaseDate(detail.released_at)}</p>
+              <p className="mt-2 text-sm text-zinc-600">
+                {t("common.fromOwner", { owner: detail.owner_name })} · {t("common.releasedOn", { date: formatDate(detail.released_at) })}
+              </p>
             </div>
 
-            <button type="button" onClick={() => window.print()} className="btn-secondary text-xs">Print Claim Packet</button>
+            <button type="button" onClick={() => window.print()} className="btn-secondary text-xs">
+              {t("workflow.printPacket")}
+            </button>
             {officialForm && (
               <a
                 href={officialForm.url}
@@ -212,51 +218,53 @@ export function ClaimantWorkflowPage() {
                 className="btn-secondary text-xs"
               >
                 <Download className="h-3.5 w-3.5" />
-                {officialForm.label}
+                {t(officialForm.labelKey)}
               </a>
             )}
           </div>
 
+          <ClaimWalkthroughCard key={detail.workflow_id} workflowId={detail.workflow_id} />
           <BranchClaimPacket detail={detail} />
           {(detail.branch_name || detail.value_band || detail.maturity_date || detail.claim_route === "LEGAL_HEIR") && (
             <section className="card-ledger mb-4 space-y-2 p-4">
-              <h2 className="font-semibold">Asset Details</h2>
+              <h2 className="font-semibold">{t("workflow.assetDetails")}</h2>
               <AssetMetadataDetails asset={detail} />
               <ClaimThresholdHint detail={detail} />
             </section>
           )}
           {detail.handoff_note && (
             <section className="mb-4 border border-emerald-200 bg-emerald-50 p-4">
-              <h2 className="font-semibold">Handoff Instructions</h2>
+              <h2 className="font-semibold">{t("workflow.handoffInstructions")}</h2>
               <p className="mt-1 whitespace-pre-wrap break-words text-sm">{detail.handoff_note}</p>
             </section>
           )}
           <section className="card-ledger mb-6 p-4">
-            <h2 className="mb-2 font-semibold">Ownership &amp; Nominations</h2>
+            <h2 className="mb-2 font-semibold">{t("workflow.ownershipAndNominations")}</h2>
             <div className="grid gap-3 text-sm sm:grid-cols-2"><OwnershipAndNominations detail={detail} /></div>
           </section>
 
           <section className="card-ledger p-4 mb-6 space-y-3 text-sm">
             {detail.status === "SUBMITTED_TO_INSTITUTION" ? (
               <p>
-                <strong>Waiting on {detail.institution_name}.</strong> Once they transfer the funds or units, mark this claim as settled below.
+                <strong>{t("workflow.waitingOn", { institution: detail.institution_name })}</strong>{" "}
+                {t("workflow.waitingOnHint")}
               </p>
             ) : detail.status === "DISPUTED" ? (
               <p>
-                <strong>Claim paused.</strong>{" "}
-                {detail.dispute_note && <span>Reason: {detail.dispute_note}. </span>}
-                Resume below whenever the issue is resolved.
+                <strong>{t("workflow.claimPaused")}</strong>{" "}
+                {detail.dispute_note && <span>{t("workflow.reasonPrefix", { reason: detail.dispute_note })} </span>}
+                {t("workflow.resumeHint")}
               </p>
             ) : detail.status === "LAPSED" ? (
               <p>
-                <strong>Claim closed.</strong> {detail.lapse_reason}
+                <strong>{t("workflow.claimClosed")}</strong> {detail.lapse_reason}
               </p>
             ) : detail.allowed_transitions.length === 0 ? (
-              <p>This claim is complete and kept as read-only history.</p>
+              <p>{t("workflow.readOnlyComplete")}</p>
             ) : detail.next_item ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p>
-                  <strong>Next step:</strong> {detail.next_item.title}
+                  <strong>{t("workflow.nextStepLabel")}</strong> {checklistTitle(detail.next_item.title)}
                 </p>
                 {detail.next_item.source_url && (
                   <a
@@ -265,26 +273,24 @@ export function ClaimantWorkflowPage() {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs underline text-[#52525B] hover:text-[#09090B]"
                   >
-                    Official circular
+                    {t("workflow.officialCircular")}
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 )}
               </div>
             ) : (
-              <p>
-                All required items are ready. Submit your packet to <strong>{detail.institution_name}</strong> and update the stage below.
-              </p>
+              <p>{t("workflow.allRequiredReady", { institution: detail.institution_name })}</p>
             )}
 
             {detail.resolution_note && (
-              <p className="text-xs text-[#52525B]">Last resolution: {detail.resolution_note}</p>
+              <p className="text-xs text-[#52525B]">{t("workflow.lastResolution", { note: detail.resolution_note })}</p>
             )}
 
             {detail.allowed_transitions.length > 0 && (
               <div className="space-y-2 pt-1">
                 <form onSubmit={handleStatusUpdate} className="flex flex-wrap items-end gap-2">
                   <label className="text-xs text-[#52525B]">
-                    Update stage
+                    {t("workflow.updateStage")}
                     <select
                       value={selectedStatus}
                       onChange={(e) => {
@@ -295,7 +301,7 @@ export function ClaimantWorkflowPage() {
                     >
                       {detail.allowed_transitions.map((status) => (
                         <option key={status} value={status}>
-                          {TRANSITION_LABELS[status] || humanLabel(status)}
+                          {TRANSITION_KEYS[status] ? t(TRANSITION_KEYS[status]) : label(status)}
                         </option>
                       ))}
                     </select>
@@ -303,8 +309,8 @@ export function ClaimantWorkflowPage() {
                   {(selectedStatus === "DISPUTED" || selectedStatus === "RESUMED") && (
                     <label className="text-xs text-[#52525B] flex-1 min-w-[220px]">
                       {selectedStatus === "DISPUTED"
-                        ? "What is blocking the claim?"
-                        : "How was the issue resolved?"}
+                        ? t("workflow.blockingPrompt")
+                        : t("workflow.resolutionPrompt")}
                       <input
                         required
                         minLength={3}
@@ -313,21 +319,21 @@ export function ClaimantWorkflowPage() {
                         onChange={(e) => setStatusNote(e.target.value)}
                         placeholder={
                           selectedStatus === "DISPUTED"
-                            ? "e.g., Bank requested a witness signature"
-                            : "e.g., Submitted updated form"
+                            ? t("workflow.blockingPlaceholder")
+                            : t("workflow.resolutionPlaceholder")
                         }
                         className="input-ledger mt-1 text-xs"
                       />
                     </label>
                   )}
                   <button type="submit" disabled={updatingStatus} className="btn-primary text-xs">
-                    {updatingStatus ? "Saving…" : "Update"}
+                    {updatingStatus ? t("common.saving") : t("common.update")}
                   </button>
                 </form>
 
                 {selectedStatus === "DISPUTED" && (
                   <p className="text-[11px] text-[#71717A]">
-                    Pauses this claim and records what is blocking it (for example, a bank rejection or family objection). You can resume anytime.
+                    {t("workflow.disputeHelp")}
                   </p>
                 )}
               </div>
@@ -335,25 +341,27 @@ export function ClaimantWorkflowPage() {
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Claim Checklist */}
             <div className="card-ledger lg:col-span-2 overflow-hidden">
               <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] flex items-center justify-between">
                 <span className="font-mono text-xs uppercase tracking-wider font-semibold">
-                  Claim Checklist
+                  {t("workflow.checklistHeading")}
                 </span>
                 <span className="font-mono text-[11px] text-[#71717A]">
-                  {detail.checklist.filter((c) => c.status === "COMPLETED" || c.status === "WAIVED").length}/
-                  {detail.checklist.length} done
+                  {t("workflow.doneCount", {
+                    done: detail.checklist.filter((c) => c.status === "COMPLETED" || c.status === "WAIVED").length,
+                    total: detail.checklist.length,
+                  })}
                 </span>
               </div>
 
               {detail.checklist.length === 0 ? (
-                <div className="p-6 text-sm text-[#71717A]">No checklist items found.</div>
+                <div className="p-6 text-sm text-[#71717A]">{t("workflow.noChecklistItems")}</div>
               ) : (
                 <ul className="divide-y divide-[#E4E4E7]">
                   {detail.checklist.map((item) => {
                     const isWaived = item.status === "WAIVED";
                     const isDone = item.status === "COMPLETED";
+                    const translatedTitle = checklistTitle(item.title);
                     return (
                       <li
                         key={item.item_id}
@@ -363,15 +371,17 @@ export function ClaimantWorkflowPage() {
                           <button
                             type="button"
                             disabled={isWaived || !detail.can_edit_checklist}
-                            aria-label={`${isDone ? "Reopen" : "Complete"} ${item.title}`}
+                            aria-label={isDone
+                              ? t("workflow.reopenItem", { title: translatedTitle })
+                              : t("workflow.completeItem", { title: translatedTitle })}
                             onClick={() => handleToggleItem(item)}
                             className="mt-0.5 text-[#09090B] disabled:opacity-40 disabled:cursor-not-allowed"
                             title={
                               isWaived
-                                ? "Automatically skipped for your claim route"
+                                ? t("workflow.waivedTitle")
                                 : !detail.can_edit_checklist
-                                ? `Checklist is locked while claim is ${humanLabel(detail.status)}`
-                                : "Toggle completion"
+                                ? t("workflow.lockedTitle", { status: label(detail.status) })
+                                : t("workflow.toggleTitle")
                             }
                           >
                             {isWaived ? (
@@ -389,11 +399,11 @@ export function ClaimantWorkflowPage() {
                                 isDone || isWaived ? "line-through text-[#71717A]" : "text-[#09090B]"
                               }`}
                             >
-                              {item.title}
+                              {translatedTitle}
                             </div>
                             {isWaived ? (
                               <p className="mt-0.5 text-xs text-[#71717A]">
-                                Not needed for your claim route — automatically skipped.
+                                {t("workflow.waivedNote")}
                               </p>
                             ) : (
                               item.description && (
@@ -409,7 +419,7 @@ export function ClaimantWorkflowPage() {
                                 rel="noopener noreferrer"
                                 className="mt-1 inline-flex items-center gap-1 text-xs underline text-[#52525B] hover:text-[#09090B]"
                               >
-                                Official circular
+                                {t("workflow.officialCircular")}
                                 <ExternalLink className="h-3 w-3" />
                               </a>
                             )}
@@ -424,17 +434,16 @@ export function ClaimantWorkflowPage() {
               )}
             </div>
 
-            {/* Right column: Documents + Branch Notes + Activity */}
             <div className="space-y-6">
               <ClaimWorkflowDocuments key={detail.workflow_id} detail={detail} onChange={loadWorkflow} />
 
               <div className="card-ledger p-4 space-y-3">
                 <div>
                   <div className="font-mono text-xs uppercase tracking-wider font-semibold">
-                    Branch Notes &amp; Discrepancies
+                    {t("workflow.branchNotesHeading")}
                   </div>
                   <p className="mt-1 text-[11px] text-[#71717A]">
-                    Log bank visit updates or wrong account details. The owner's original record stays unchanged.
+                    {t("workflow.branchNotesHint")}
                   </p>
                 </div>
 
@@ -456,7 +465,7 @@ export function ClaimantWorkflowPage() {
                       rows={3}
                       value={proposedNote}
                       onChange={(e) => setProposedNote(e.target.value)}
-                      placeholder="e.g., Branch moved to Indiranagar, or folio number mismatch..."
+                      placeholder={t("workflow.branchNotesPlaceholder")}
                       className="input-ledger text-xs"
                     />
                     <button
@@ -464,7 +473,7 @@ export function ClaimantWorkflowPage() {
                       disabled={submittingNote}
                       className="btn-secondary w-full text-xs"
                     >
-                      {submittingNote ? "Saving…" : "Save Note"}
+                      {submittingNote ? t("common.saving") : t("workflow.saveNote")}
                     </button>
                   </form>
                 )}
@@ -473,14 +482,14 @@ export function ClaimantWorkflowPage() {
               {detail.recent_activity && detail.recent_activity.length > 0 && (
                 <div className="card-ledger overflow-hidden">
                   <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-xs uppercase tracking-wider font-semibold">
-                    Claim Activity ({detail.recent_activity.length})
+                    {t("workflow.activityHeading", { count: detail.recent_activity.length })}
                   </div>
                   <ul className="divide-y divide-[#E4E4E7]">
                     {detail.recent_activity.map((ev) => (
                       <li key={ev.event_id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
-                        <span className="font-medium text-[#09090B]">{humanLabel(ev.action)}</span>
+                        <span className="font-medium text-[#09090B]">{label(ev.action)}</span>
                         <span className="font-mono text-[10px] text-[#71717A] tabular-nums shrink-0">
-                          {new Date(ev.occurred_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                          {formatTime(ev.occurred_at)}
                         </span>
                       </li>
                     ))}

@@ -10,10 +10,16 @@ from pymongo.errors import PyMongoError
 import pymupdf
 from pydantic import BaseModel, Field
 
+from api.routes import qa
 from legacyledger.auth import get_current_user, lock_active_account
 from legacyledger.config import COOKIE_NAME
 from legacyledger.db import get_mongo_db, get_pg_conn, make_actor_ref, write_audit
 
+from legacyledger.nlp.claim_walkthrough import (
+    build_walkthrough_context, has_walkthrough_headings, render_walkthrough, walkthrough_request,
+)
+from legacyledger.nlp.languages import LANGUAGES, WorkflowLanguage, needs_native_script_rewrite
+from legacyledger.nlp.query_normalizer import prepare_retrieval_query
 from legacyledger.extraction.extractor import MAX_UPLOAD_BYTES
 from legacyledger.storage.proof_cleanup import purge_claimant_proof
 from legacyledger.storage.metadata import add_file_metadata
@@ -52,6 +58,10 @@ def _lock_workflow(cur, workflow_id: int, user: dict) -> str:
     if not row:
         raise HTTPException(status_code=403, detail="This workflow is read-only or unavailable.")
     return row[0]
+
+
+class WorkflowExplainIn(BaseModel):
+    language: WorkflowLanguage = "english"
 
 
 class ChecklistUpdateIn(BaseModel):
@@ -223,64 +233,155 @@ def get_release_summary(user: dict = Depends(get_current_user)):
         return {"scope": "OWNER_FULL_ESTATE", "items": _rows_to_dicts(cur)}
 
 
+def _read_workflow_snapshot(cur, workflow_id: int, claimant_id: int) -> dict:
+    cur.execute(
+        """
+        SELECT w.workflow_id, w.status, pr.version AS rule_version, pr.claim_route,
+               scoped.access_mode, scoped.claimant_name, w.dispute_note, w.resolution_note, w.lapse_reason,
+               a.asset_id, a.asset_type, a.account_mask, scoped.institution_name, a.handoff_note,
+               fn_claim_asset_class(a.asset_type) AS guidance_asset_class,
+               a.branch_name, a.value_band, a.maturity_date,
+               owner.display_name AS owner_name, r.request_id AS release_request_id,
+               COALESCE(r.veto_deadline_at, r.verified_at) AS released_at, e.status AS vault_status
+        FROM workflow w
+        JOIN v_authorized_claimant_assets scoped ON scoped.workflow_id = w.workflow_id
+        JOIN process_rule pr ON pr.rule_id = w.rule_id
+        JOIN asset_release_notice n ON n.notice_id = w.notice_id
+        JOIN asset a ON a.asset_id = n.asset_id
+        JOIN release_request r ON r.request_id = n.request_id
+        JOIN estate_profile e ON e.estate_id = r.estate_id
+        JOIN person owner ON owner.person_id = e.owner_person_id
+        WHERE w.workflow_id = %s AND scoped.claimant_person_id = %s;
+        """,
+        (workflow_id, claimant_id),
+    )
+    wf_row = cur.fetchone()
+    if not wf_row:
+        raise HTTPException(status_code=403, detail="Workflow not found or access denied")
+    wf_cols = [d[0] for d in cur.description]
+    workflow = dict(zip(wf_cols, wf_row))
+
+    cur.execute(
+        """
+        SELECT c.item_id, c.status, rr.title, rr.description, rr.required, rr.waiver, rr.source_url
+        FROM checklist_item c
+        JOIN rule_requirement rr ON rr.requirement_id = c.requirement_id
+        WHERE c.workflow_id = %s
+        ORDER BY c.item_id;
+        """,
+        (workflow_id,),
+    )
+    workflow["checklist"] = _rows_to_dicts(cur)
+    workflow["next_item"] = next(
+        (item for item in workflow["checklist"] if item["required"] and item["status"] == "PENDING"),
+        None,
+    )
+    can_write = (
+        workflow.pop("vault_status") == "RELEASE_APPROVED"
+        and workflow["access_mode"] == "READ_WRITE"
+        and workflow["status"] in WORKFLOW_TRANSITIONS
+    )
+    workflow["can_upload_documents"] = can_write
+    workflow["allowed_transitions"] = [
+        status for status in WORKFLOW_TRANSITIONS.get(workflow["status"], ())
+        if status != "SUBMITTED_TO_INSTITUTION" or workflow["next_item"] is None
+    ] if can_write else []
+    workflow["can_edit_checklist"] = can_write and workflow["status"] in EDITABLE_CHECKLIST_STATES
+
+    cur.execute(
+        """
+        SELECT n.nominee_person_id, nominee.display_name AS nominee_name,
+               n.appointee_person_id, appointee.display_name AS appointee_name,
+               n.allocation_pct, n.is_minor
+        FROM nomination n
+        JOIN person nominee ON nominee.person_id = n.nominee_person_id
+        LEFT JOIN person appointee ON appointee.person_id = n.appointee_person_id
+        WHERE n.asset_id = %s ORDER BY n.nominee_person_id
+        """,
+        (workflow["asset_id"],),
+    )
+    workflow["nominations"] = _rows_to_dicts(cur)
+    cur.execute(
+        """
+        SELECT o.person_id, p.display_name, o.ownership_share
+        FROM ownership_share o JOIN person p USING (person_id)
+        WHERE o.asset_id = %s ORDER BY o.person_id
+        """,
+        (workflow["asset_id"],),
+    )
+    workflow["ownership_shares"] = _rows_to_dicts(cur)
+
+    cur.execute(
+        """
+        SELECT document_id, document_type, is_optional, source_kind, uploader_name,
+               uploader_person_id, proof_uploaded_at
+        FROM v_authorized_claimant_documents
+        WHERE claimant_person_id = %s AND workflow_id = %s
+        ORDER BY document_id
+        """,
+        (claimant_id, workflow_id),
+    )
+    workflow["documents"] = _rows_to_dicts(cur)
+    return workflow
+
+
+@router.post("/workflows/{workflow_id}/explain")
+def explain_workflow(workflow_id: int, payload: WorkflowExplainIn, user: dict = Depends(get_current_user)):
+    if user["role"] != "CLAIMANT":
+        raise HTTPException(status_code=403, detail="Only claimants can access claim workflows")
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        workflow = _read_workflow_snapshot(cur, workflow_id, user["person_id"])
+
+    asset_class = workflow["guidance_asset_class"]
+    asset = asset_class.replace("_", " ").lower()
+    route = {
+        "NOMINEE": "a registered nominee",
+        "LEGAL_HEIR": "a legal heir without a nominee",
+        "JOINT_HOLDER": "a surviving joint holder",
+    }.get(workflow["claim_route"], (workflow["claim_route"] or "the recorded route").replace("_", " ").lower())
+    query = f"{asset} deceased claim forms and documents for {route}"
+    citations, _ = qa._retrieve_guidance(query, prepare_retrieval_query(query), asset_class, 2, known_claim=True)
+    citations = [citation for citation in citations if qa._is_official_indian_url(citation["source_url"])]
+
+    def redact(text: str) -> str:
+        return qa._scrub_unofficial_urls(qa._redact_pii(text), allow_citations=False)
+
+    explanation = None
+    if qa.ZAI_API_KEY:
+        explanation, _ = qa._call_zai_chat(
+            walkthrough_request(payload.language), build_walkthrough_context(workflow, payload.language, redact), citations, [],
+            enable_web_search=False, target_language=payload.language,
+        )
+        if explanation and (
+            not has_walkthrough_headings(explanation, payload.language)
+            or needs_native_script_rewrite(explanation, payload.language)
+        ):
+            explanation = None
+    mode = "llm_grounded" if explanation else "template_fallback"
+    if not explanation:
+        explanation = render_walkthrough(workflow, payload.language, citations, redact)
+    with get_pg_conn() as conn, conn.cursor() as cur:
+        write_audit(cur, "WORKFLOW_EXPLAINED", make_actor_ref(user["account_id"]), "WORKFLOW", str(workflow_id))
+    return {
+        "workflow_id": workflow_id,
+        "language": payload.language,
+        "mode": mode,
+        "explanation": explanation,
+        "citations": citations,
+        "disclaimer": LANGUAGES[payload.language].disclaimer,
+    }
+
+
 @router.get("/workflows/{workflow_id}")
 def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)):
     if user["role"] != "CLAIMANT":
         raise HTTPException(status_code=403, detail="Only claimants can access claim workflows")
     with get_pg_conn() as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT w.workflow_id, w.status, pr.version AS rule_version, pr.claim_route,
-                   scoped.access_mode, w.dispute_note, w.resolution_note, w.lapse_reason,
-                   a.asset_id, a.asset_type, a.account_mask, scoped.institution_name, a.handoff_note,
-                   a.branch_name, a.value_band, a.maturity_date,
-                   owner.display_name AS owner_name, r.request_id AS release_request_id,
-                   COALESCE(r.veto_deadline_at, r.verified_at) AS released_at, e.status AS vault_status
-            FROM workflow w
-            JOIN v_authorized_claimant_assets scoped ON scoped.workflow_id = w.workflow_id
-            JOIN process_rule pr ON pr.rule_id = w.rule_id
-            JOIN asset_release_notice n ON n.notice_id = w.notice_id
-            JOIN asset a ON a.asset_id = n.asset_id
-            JOIN release_request r ON r.request_id = n.request_id
-            JOIN estate_profile e ON e.estate_id = r.estate_id
-            JOIN person owner ON owner.person_id = e.owner_person_id
-            WHERE w.workflow_id = %s AND scoped.claimant_person_id = %s;
-            """,
-            (workflow_id, user["person_id"]),
-        )
-        wf_row = cur.fetchone()
-        if not wf_row:
-            raise HTTPException(status_code=403, detail="Workflow not found or access denied")
-        wf_cols = [d[0] for d in cur.description]
-        workflow = dict(zip(wf_cols, wf_row))
-
-        cur.execute(
-            """
-            SELECT c.item_id, c.status, rr.title, rr.description, rr.required, rr.waiver, rr.source_url
-            FROM checklist_item c
-            JOIN rule_requirement rr ON rr.requirement_id = c.requirement_id
-            WHERE c.workflow_id = %s
-            ORDER BY c.item_id;
-            """,
-            (workflow_id,),
-        )
-        workflow["checklist"] = _rows_to_dicts(cur)
-        workflow["next_item"] = next(
-            (item for item in workflow["checklist"] if item["required"] and item["status"] == "PENDING"),
-            None,
-        )
-        can_write = (
-            workflow.pop("vault_status") == "RELEASE_APPROVED"
-            and workflow["access_mode"] == "READ_WRITE"
-            and workflow["status"] in WORKFLOW_TRANSITIONS
-        )
-        workflow["can_upload_documents"] = can_write
-        workflow["allowed_transitions"] = [
-            status for status in WORKFLOW_TRANSITIONS.get(workflow["status"], ())
-            if status != "SUBMITTED_TO_INSTITUTION" or workflow["next_item"] is None
-        ] if can_write else []
-        workflow["can_edit_checklist"] = can_write and workflow["status"] in EDITABLE_CHECKLIST_STATES
-
+        workflow = _read_workflow_snapshot(cur, workflow_id, user["person_id"])
+        workflow.pop("guidance_asset_class")
+        workflow.pop("claimant_name")
+        documents = workflow.pop("documents")
         cur.execute(
             """
             SELECT correction_id, claimant_person_id, proposed_note, unverified
@@ -291,41 +392,6 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
             (workflow_id,),
         )
         workflow["corrections"] = _rows_to_dicts(cur)
-
-        cur.execute(
-            """
-            SELECT n.nominee_person_id, nominee.display_name AS nominee_name,
-                   n.appointee_person_id, appointee.display_name AS appointee_name,
-                   n.allocation_pct, n.is_minor
-            FROM nomination n
-            JOIN person nominee ON nominee.person_id = n.nominee_person_id
-            LEFT JOIN person appointee ON appointee.person_id = n.appointee_person_id
-            WHERE n.asset_id = %s ORDER BY n.nominee_person_id
-            """,
-            (workflow["asset_id"],),
-        )
-        workflow["nominations"] = _rows_to_dicts(cur)
-        cur.execute(
-            """
-            SELECT o.person_id, p.display_name, o.ownership_share
-            FROM ownership_share o JOIN person p USING (person_id)
-            WHERE o.asset_id = %s ORDER BY o.person_id
-            """,
-            (workflow["asset_id"],),
-        )
-        workflow["ownership_shares"] = _rows_to_dicts(cur)
-
-        cur.execute(
-            """
-            SELECT document_id, document_type, is_optional, source_kind, uploader_name,
-                   uploader_person_id, proof_uploaded_at
-            FROM v_authorized_claimant_documents
-            WHERE claimant_person_id = %s AND workflow_id = %s
-            ORDER BY document_id
-            """,
-            (user["person_id"], workflow_id),
-        )
-        documents = _rows_to_dicts(cur)
 
         cur.execute(
             """
@@ -350,7 +416,7 @@ def get_workflow_detail(workflow_id: int, user: dict = Depends(get_current_user)
     for document in add_file_metadata(documents):
         uploader_id = document.pop("uploader_person_id")
         if document["source_kind"] == "CLAIMANT_PROOF":
-            document["can_delete"] = can_write and uploader_id == user["person_id"]
+            document["can_delete"] = workflow["can_upload_documents"] and uploader_id == user["person_id"]
             workflow["claimant_documents"].append(document)
         else:
             workflow["documents"].append(document)

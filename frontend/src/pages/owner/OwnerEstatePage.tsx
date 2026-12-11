@@ -5,8 +5,8 @@ import { Link } from "react-router-dom";
 import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useI18n } from "../../i18n";
 import type { OwnerAsset, OwnerDocument, OwnerEstateResponse, Person } from "../../types";
-import { humanLabel } from "../../utils/labels";
 
 import { ASSET_TYPES, AssetRegistrationForm } from "./AssetRegistrationForm";
 import { ClaimantHandoffPreview, type HandoffFixTab } from "./ClaimantHandoffPreview";
@@ -24,6 +24,7 @@ function getClaimRoutesForAsset(assetType: string): string[] {
 type AssetTab = HandoffFixTab | "ownership";
 
 export function OwnerEstatePage() {
+  const { t, label } = useI18n();
   const [data, setData] = useState<OwnerEstateResponse | null>(null);
   const [documents, setDocuments] = useState<OwnerDocument[]>([]);
   const [previewHandoff, setPreviewHandoff] = useState(false);
@@ -42,14 +43,12 @@ export function OwnerEstatePage() {
 
   const [creating, setCreating] = useState(false);
 
-  // Inline edit asset state
   const [editingAssetId, setEditingAssetId] = useState<number | null>(null);
   const [editAssetType, setEditAssetType] = useState<string>("");
   const [editMetadata, setEditMetadata] = useState(emptyAssetMetadata);
   const [editHandoffNote, setEditHandoffNote] = useState("");
   const [editAccountMask, setEditAccountMask] = useState<string>("");
 
-  // Sub-record forms (start blank so nothing looks pre-assigned)
   const [ownerPersonId, setOwnerPersonId] = useState<string>("");
   const [ownershipShare, setOwnershipShare] = useState<string>("50");
 
@@ -68,7 +67,7 @@ export function OwnerEstatePage() {
       setData(res);
       setDocuments(files);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load your assets");
+      setError(err instanceof Error ? err.message : t("ownerAssets.loadError"));
     } finally {
       setLoading(false);
     }
@@ -94,7 +93,7 @@ export function OwnerEstatePage() {
       await loadEstate();
       setShowAddAsset(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Asset vault setup failed");
+      setError(err instanceof Error ? err.message : t("ownerAssets.setupFailed"));
     } finally {
       setCreating(false);
     }
@@ -106,7 +105,7 @@ export function OwnerEstatePage() {
       await api.removeDesignation(assetId, claimantId);
       await loadEstate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove this claimant");
+      setError(err instanceof Error ? err.message : t("ownerAssets.removeClaimantError"));
     }
   };
 
@@ -135,7 +134,7 @@ export function OwnerEstatePage() {
     setActiveTab("nominations");
     setClaimRoute("STATUTORY_NOMINEE");
     setShowAddForm(true);
-    setNotice("Asset saved. Next: add a nominee below, assign a claimant, and attach a supporting document.");
+    setNotice(t("ownerAssets.assetSavedNotice"));
   };
 
   const removeRecord = async (question: string, action: () => Promise<unknown>, feedback: string) => {
@@ -147,7 +146,7 @@ export function OwnerEstatePage() {
       await loadEstate();
       setNotice(feedback);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove the record.");
+      setError(err instanceof Error ? err.message : t("ownerAssets.removeRecordError"));
     } finally {
       setMutating(false);
     }
@@ -192,10 +191,10 @@ export function OwnerEstatePage() {
         handoff_note: editHandoffNote.trim() || null,
       });
       setEditingAssetId(null);
-      setNotice(`Updated asset #${asset.asset_id}.`);
+      setNotice(t("ownerAssets.updatedAssetNotice", { id: asset.asset_id }));
       await loadEstate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update asset");
+      setError(err instanceof Error ? err.message : t("ownerAssets.updateAssetError"));
     }
   };
 
@@ -211,10 +210,10 @@ export function OwnerEstatePage() {
       });
       setOwnerPersonId("");
       setShowAddForm(false);
-      setNotice(`Added co-holder share to asset #${assetId}.`);
+      setNotice(t("ownerAssets.addedOwnershipNotice", { id: assetId }));
       await loadEstate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to add ownership share");
+      setError(err instanceof Error ? err.message : t("ownerAssets.addOwnershipError"));
     }
   };
 
@@ -245,12 +244,12 @@ export function OwnerEstatePage() {
       setShowAddForm(false);
       setNotice(
         grantedClaimant
-          ? `Saved nomination and granted Statutory Nominee claimant access on asset #${assetId}.`
-          : `Added nomination to asset #${assetId}.`
+          ? t("ownerAssets.savedNomAndClaimantNotice", { id: assetId })
+          : t("ownerAssets.addedNomNotice", { id: assetId })
       );
       await loadEstate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to add nomination");
+      setError(err instanceof Error ? err.message : t("ownerAssets.addNominationError"));
     }
   };
 
@@ -266,10 +265,10 @@ export function OwnerEstatePage() {
       });
       setClaimantPersonId("");
       setShowAddForm(false);
-      setNotice(`Designated claimant on asset #${assetId}.`);
+      setNotice(t("ownerAssets.designatedClaimantNotice", { id: assetId }));
       await loadEstate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to add designation");
+      setError(err instanceof Error ? err.message : t("ownerAssets.addDesignationError"));
     }
   };
 
@@ -279,20 +278,20 @@ export function OwnerEstatePage() {
     && !asset.missing_nomination_detail && !asset.missing_checklist
   ).length ?? 0;
   const estateStatus = data?.estate?.status;
-  const estateLabel = estateStatus === "DISPUTED" ? "Release blocked" : humanLabel(estateStatus);
-  const statusHint = estateStatus === "DISPUTED" ? "You can edit your asset vault."
-    : estateStatus === "ACTIVE" ? "Private to you until release" : "Asset vault changes are locked.";
+  const estateLabel = estateStatus === "DISPUTED" ? t("ownerAssets.releaseBlocked") : label(estateStatus);
+  const statusHint = estateStatus === "DISPUTED" ? t("ownerAssets.statusHintDisputed")
+    : estateStatus === "ACTIVE" ? t("ownerAssets.statusHintActive") : t("ownerAssets.statusHintLocked");
 
   if (data && !data.estate) {
     return (
       <section className="card-ledger p-6 max-w-lg space-y-4">
-        <h1 className="text-2xl font-semibold">Set up your asset vault</h1>
+        <h1 className="text-2xl font-semibold">{t("ownerAssets.setupTitle")}</h1>
         <p className="text-sm text-[#52525B]">
-          Add an asset, link supporting documents, and choose who can see the asset after release.
+          {t("ownerAssets.setupBody")}
         </p>
         <ErrorBanner message={error} onDismiss={() => setError(null)} />
         <button type="button" onClick={handleSetup} disabled={creating} className="btn-primary">
-          {creating ? "Setting up…" : "Set up my asset vault"}
+          {creating ? t("ownerAssets.settingUp") : t("ownerAssets.setupButton")}
         </button>
       </section>
     );
@@ -303,20 +302,20 @@ export function OwnerEstatePage() {
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E4E4E7] pb-4 mb-6">
         <div>
           <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-            OWNER PORTAL
+            {t("nav.ownerPortal")}
           </div>
           <div className="mt-1 flex items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">My Assets</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{t("nav.myAssets")}</h1>
             {data?.estate && <StatusBadge status={estateStatus === "DISPUTED" ? "BLOCKED" : data.estate.status} />}
           </div>
           <p className="mt-1 text-xs text-[#71717A]">
-            Register your accounts here, record bank nominees, and choose who receives access after release.
+            {t("ownerAssets.subtitle")}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-secondary" disabled={!data} onClick={() => setPreviewHandoff(true)}>
-            Preview Claimant View
+            {t("ownerAssets.previewClaimantView")}
           </button>
           <button
             type="button"
@@ -329,7 +328,7 @@ export function OwnerEstatePage() {
             className="btn-primary"
           >
             <Plus className="h-3.5 w-3.5" />
-            {showAddAsset ? "Close Form" : "Register Asset"}
+            {showAddAsset ? t("ownerAssets.closeForm") : t("ownerAssets.registerAsset")}
           </button>
         </div>
       </div>
@@ -340,7 +339,7 @@ export function OwnerEstatePage() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
           <div className="card-ledger p-4">
             <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-              Asset Vault Status
+              {t("ownerAssets.statusCardTitle")}
             </div>
             <div className="mt-1 text-base font-semibold text-[#09090B]">
               {estateLabel}
@@ -350,25 +349,25 @@ export function OwnerEstatePage() {
 
           <div className="card-ledger p-4">
             <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-              Registered Assets
+              {t("ownerAssets.registeredCardTitle")}
             </div>
             <div className="mt-1 text-base font-semibold text-[#09090B] tabular-nums">
               {totalAssets}
             </div>
             <div className="mt-0.5 text-xs text-[#71717A]">
-              Accounts & policies in your asset vault
+              {t("ownerAssets.registeredCardHint")}
             </div>
           </div>
 
           <div className="card-ledger p-4">
             <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-              Ready for Release
+              {t("ownerAssets.readyCardTitle")}
             </div>
             <div className="mt-1 text-base font-semibold text-[#09090B] tabular-nums">
               {readyAssets} / {totalAssets}
             </div>
             <div className="mt-0.5 text-xs text-[#71717A]">
-              Check each asset for missing details
+              {t("ownerAssets.readyCardHint")}
             </div>
           </div>
         </div>
@@ -380,7 +379,7 @@ export function OwnerEstatePage() {
         <div className="mb-6 border border-[#09090B] bg-[#F8F8F9] px-4 py-3 font-mono text-xs flex items-center justify-between">
           <span>{notice}</span>
           <button onClick={() => setNotice(null)} className="underline ml-4">
-            DISMISS
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -388,8 +387,8 @@ export function OwnerEstatePage() {
       {isFrozen && data?.estate && (
         <div className="mb-6 border-2 border-[#09090B] bg-[#F8F8F9] px-4 py-3 text-xs">
           {estateStatus === "PENDING_VERIFICATION"
-            ? "A release request is pending. Asset editing is paused."
-            : "This asset vault is read-only after release."}
+            ? t("ownerAssets.pendingFreezeBanner")
+            : t("ownerAssets.frozenBanner")}
         </div>
       )}
 
@@ -402,10 +401,10 @@ export function OwnerEstatePage() {
       )}
 
       {loading ? (
-        <div className="font-mono text-xs text-[#71717A]">LOADING ASSETS...</div>
+        <div className="font-mono text-xs text-[#71717A]">{t("ownerAssets.loading")}</div>
       ) : !data || data.assets.length === 0 ? (
         <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
-          No assets registered in this asset vault yet. Click <strong>Register Asset</strong> above to add one.
+          {t("ownerAssets.empty")}
         </div>
       ) : (
         (() => {
@@ -419,7 +418,7 @@ export function OwnerEstatePage() {
             return (
               (a.institution_name || "").toLowerCase().includes(q) ||
               a.account_mask.toLowerCase().includes(q) ||
-              humanLabel(a.asset_type).toLowerCase().includes(q)
+              label(a.asset_type).toLowerCase().includes(q)
             );
           });
           const filteredData: OwnerEstateResponse = { ...data, assets: filteredAssets };
@@ -432,11 +431,15 @@ export function OwnerEstatePage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter by bank, type, or mask…"
+                placeholder={t("ownerAssets.filterPlaceholder")}
                 className="input-ledger text-xs py-1.5 w-52"
               />
               <div className="inline-flex border border-[#E4E4E7] bg-[#F8F8F9] p-0.5 text-[11px] font-mono">
-                {([["all", "All"], ["attention", "Needs Attention"], ["ready", "Ready"]] as const).map(([key, label]) => (
+                {([
+                  ["all", t("ownerAssets.filterAll")],
+                  ["attention", t("ownerAssets.filterAttention")],
+                  ["ready", t("ownerAssets.filterReady")],
+                ] as const).map(([key, text]) => (
                   <button
                     key={key}
                     type="button"
@@ -445,7 +448,7 @@ export function OwnerEstatePage() {
                       readinessFilter === key ? "bg-[#09090B] text-white" : "text-[#52525B] hover:text-[#09090B]"
                     }`}
                   >
-                    {label}
+                    {text}
                   </button>
                 ))}
               </div>
@@ -459,7 +462,7 @@ export function OwnerEstatePage() {
                 }`}
               >
                 <List className="h-3.5 w-3.5" />
-                List
+                {t("ownerAssets.viewList")}
               </button>
               <button
                 type="button"
@@ -469,16 +472,16 @@ export function OwnerEstatePage() {
                 }`}
               >
                 <GitFork className="h-3.5 w-3.5" />
-                Graph
+                {t("ownerAssets.viewGraph")}
               </button>
             </div>
           </div>
 
           {filteredAssets.length === 0 ? (
             <div className="card-ledger p-6 text-center text-xs text-[#71717A]">
-              No assets match your filter.{" "}
+              {t("ownerAssets.noFilterMatch")}{" "}
               <button type="button" onClick={() => { setSearchQuery(""); setReadinessFilter("all"); }} className="underline text-[#09090B]">
-                Reset filters
+                {t("ownerAssets.resetFilters")}
               </button>
             </div>
           ) : viewMode === "graph" ? (
@@ -506,7 +509,6 @@ export function OwnerEstatePage() {
 
             return (
               <div key={asset.asset_id} id={`asset-${asset.asset_id}`} className="card-ledger overflow-hidden">
-                {/* Clean Asset Row Header */}
                 <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4 hover:bg-[#F8F8F9]/60">
                   <button
                     type="button"
@@ -524,7 +526,7 @@ export function OwnerEstatePage() {
                           {asset.institution_name}
                         </span>
                         <span className="font-mono text-[11px] px-2 py-0.5 bg-[#F4F4F5] text-[#52525B]">
-                          {humanLabel(asset.asset_type)}
+                          {label(asset.asset_type)}
                         </span>
                         <StatusBadge status={isAssetReady(asset) ? "READY" : "INCOMPLETE_DOCUMENTATION"} />
                       </div>
@@ -537,10 +539,12 @@ export function OwnerEstatePage() {
                   <div className="flex items-center gap-3">
                     <div className="hidden md:flex items-center gap-2 font-mono text-[11px]">
                       <span className="px-2 py-1 border border-[#E4E4E7] bg-white text-[#52525B]">
-                        Nominated: {totalNomPct}%
+                        {t("ownerAssets.nominatedPct", { pct: totalNomPct })}
                       </span>
                       <span className="px-2 py-1 border border-[#E4E4E7] bg-white text-[#52525B]">
-                        {assetDesignations.length} {assetDesignations.length === 1 ? "Claimant" : "Claimants"}
+                        {assetDesignations.length === 1
+                          ? t("ownerAssets.claimantCountOne", { count: assetDesignations.length })
+                          : t("ownerAssets.claimantCountMany", { count: assetDesignations.length })}
                       </span>
                     </div>
 
@@ -551,59 +555,63 @@ export function OwnerEstatePage() {
                         className="btn-ghost"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
-                        Edit
+                        {t("common.edit")}
                       </button>
                     )}
                     <button type="button" className="btn-ghost text-xs text-red-700" disabled={isFrozen || mutating}
-                      onClick={() => removeRecord("Delete this asset and its assignments? Linked files will stay in your vault.",
-                        () => api.deleteAsset(asset.asset_id), "Asset deleted.")}>Delete asset</button>
+                      onClick={() => removeRecord(
+                        t("ownerAssets.confirmDeleteAsset"),
+                        () => api.deleteAsset(asset.asset_id),
+                        t("ownerAssets.assetDeleted")
+                      )}>
+                      {t("ownerAssets.deleteAsset")}
+                    </button>
                   </div>
                 </div>
 
                 {(!asset.has_documents || asset.documentation_status !== "READY" || !asset.has_claimant || asset.missing_nomination_detail || asset.missing_checklist) && (
                   <div className="px-5 pb-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-[#52525B]">
-                    {(!asset.has_documents || asset.documentation_status !== "READY") && (isFrozen ? <span>Supporting document missing</span> : (
-                      <Link className="underline" to={`/owner/documents?asset=${asset.asset_id}`}>Attach supporting document</Link>
+                    {(!asset.has_documents || asset.documentation_status !== "READY") && (isFrozen ? <span>{t("ownerAssets.missingDocText")}</span> : (
+                      <Link className="underline" to={`/owner/documents?asset=${asset.asset_id}`}>{t("ownerAssets.attachDocLink")}</Link>
                     ))}
-                    {(!asset.has_claimant || asset.missing_checklist) && (isFrozen ? <span>Claimant or claim route missing</span> : (
+                    {(!asset.has_claimant || asset.missing_checklist) && (isFrozen ? <span>{t("ownerAssets.missingClaimantText")}</span> : (
                       <button type="button" className="underline" onClick={() => {
                         setExpandedAssetId(asset.asset_id);
                         setActiveTab("designations");
                         setShowAddForm(true);
-                      }}>Review claimant assignment</button>
+                      }}>{t("ownerAssets.reviewClaimantLink")}</button>
                     ))}
-                    {asset.missing_nomination_detail && (isFrozen ? <span>Nomination detail missing</span> : (
+                    {asset.missing_nomination_detail && (isFrozen ? <span>{t("ownerAssets.missingNominationText")}</span> : (
                       <button type="button" className="underline" onClick={() => {
                         setExpandedAssetId(asset.asset_id);
                         setActiveTab("nominations");
                         setShowAddForm(true);
-                      }}>Review nomination details</button>
+                      }}>{t("ownerAssets.reviewNominationLink")}</button>
                     ))}
                   </div>
                 )}
 
-                {/* Inline Edit Bar */}
                 {isEditing && !isFrozen && (
                   <div className="px-5 py-3 bg-[#F8F8F9] border-t border-[#E4E4E7] flex flex-wrap items-end gap-3">
                     <div>
                       <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                        Asset Type
+                        {t("ownerAssets.assetType")}
                       </label>
                       <select
                         value={editAssetType}
                         onChange={(e) => setEditAssetType(e.target.value)}
                         className="input-ledger font-mono text-xs py-1.5"
                       >
-                        {ASSET_TYPES.map((t) => (
-                          <option key={t} value={t}>
-                            {humanLabel(t)}
+                        {ASSET_TYPES.map((typeKey) => (
+                          <option key={typeKey} value={typeKey}>
+                            {label(typeKey)}
                           </option>
                         ))}
                       </select>
                     </div>
                     <div>
                       <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                        Account Mask
+                        {t("ownerAssets.accountMask")}
                       </label>
                       <input
                         type="text"
@@ -613,7 +621,7 @@ export function OwnerEstatePage() {
                       />
                     </div>
                     <AssetMetadataInputs value={editMetadata} onChange={setEditMetadata} />
-                    <label className="block w-full text-xs">Handoff Instructions
+                    <label className="block w-full text-xs">{t("workflow.handoffInstructions")}
                       <textarea className="input-ledger mt-1" rows={3} maxLength={1000}
                         value={editHandoffNote} onChange={(event) => setEditHandoffNote(event.target.value)} />
                     </label>
@@ -623,7 +631,7 @@ export function OwnerEstatePage() {
                       className="btn-primary py-1.5"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      Save
+                      {t("common.save")}
                     </button>
                     <button
                       type="button"
@@ -631,25 +639,27 @@ export function OwnerEstatePage() {
                       className="btn-secondary py-1.5"
                     >
                       <X className="h-3.5 w-3.5" />
-                      Cancel
+                      {t("common.cancel")}
                     </button>
                   </div>
                 )}
 
-                {/* Focused Tabbed Asset Detail Panel */}
                 {isExpanded && (
                   <div className="border-t border-[#E4E4E7] bg-[#FAFAFA]">
                     <div className="flex flex-wrap items-start justify-between gap-2 border-b border-zinc-200 px-5 py-3">
                       <div className="min-w-0 space-y-2">
                         <AssetMetadataDetails asset={asset} showEmpty />
-                        <h3 className="text-sm font-semibold">Handoff Instructions</h3>
+                        <h3 className="text-sm font-semibold">{t("workflow.handoffInstructions")}</h3>
                         <p className="mt-1 whitespace-pre-wrap break-words text-xs text-zinc-600">
-                          {asset.handoff_note || "No instructions recorded."}
+                          {asset.handoff_note || t("packet.noInstructions")}
                         </p>
                       </div>
-                      {!isFrozen && !isEditing && <button type="button" className="btn-secondary text-xs" onClick={() => startEdit(asset)}>Edit details</button>}
+                      {!isFrozen && !isEditing && (
+                        <button type="button" className="btn-secondary text-xs" onClick={() => startEdit(asset)}>
+                          {t("ownerAssets.editDetails")}
+                        </button>
+                      )}
                     </div>
-                    {/* Tab Strip */}
                     <div className="flex border-b border-[#E4E4E7] bg-white px-5 gap-6 overflow-x-auto">
                       <button
                         type="button"
@@ -661,7 +671,7 @@ export function OwnerEstatePage() {
                         }`}
                       >
                         <Percent className="h-3.5 w-3.5" />
-                        Nominations ({totalNomPct}%)
+                        {t("ownerAssets.tabNominations", { pct: totalNomPct })}
                       </button>
 
                       <button
@@ -674,7 +684,7 @@ export function OwnerEstatePage() {
                         }`}
                       >
                         <ShieldCheck className="h-3.5 w-3.5" />
-                        Claimant Access ({assetDesignations.length})
+                        {t("ownerAssets.tabClaimantAccess", { count: assetDesignations.length })}
                       </button>
 
                       <button
@@ -687,15 +697,14 @@ export function OwnerEstatePage() {
                         }`}
                       >
                         <Users className="h-3.5 w-3.5" />
-                        Ownership ({totalOwnPct}%)
+                        {t("ownerAssets.tabOwnership", { pct: totalOwnPct })}
                       </button>
                       <button type="button" onClick={() => switchTab("documents")}
                         className={`whitespace-nowrap border-b-2 py-3 font-mono text-xs uppercase ${activeTab === "documents" ? "border-zinc-950 font-semibold" : "border-transparent text-zinc-600"}`}>
-                        Documents ({documents.filter((file) => file.asset_ids.includes(asset.asset_id)).length})
+                        {t("ownerAssets.tabDocuments", { count: documents.filter((file) => file.asset_ids.includes(asset.asset_id)).length })}
                       </button>
                     </div>
 
-                    {/* Tab Body */}
                     <div className="p-5 space-y-3">
                       {activeTab === "documents" ? (
                         <OwnerAssetDocuments key={asset.asset_id} asset={asset} documents={documents} frozen={isFrozen} onChange={loadEstate} />
@@ -703,16 +712,15 @@ export function OwnerEstatePage() {
                         <OwnerPersonCreator key={`${asset.asset_id}-${activeTab}`} requireLogin={activeTab === "designations"}
                           onCreated={(person) => handlePersonCreated(person, activeTab)} />
                       )}
-                      {/* TAB 1: NOMINATIONS */}
                       {activeTab === "nominations" && (
                         <div className="space-y-4 max-w-2xl">
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
                               <h3 className="text-sm font-semibold text-[#09090B]">
-                                Registered Nominees
+                                {t("ownerAssets.registeredNomineesTitle")}
                               </h3>
                               <p className="text-xs text-[#71717A] mt-0.5">
-                                Who is nominated with your bank or institution. Total share cannot exceed 100%.
+                                {t("ownerAssets.registeredNomineesHint")}
                               </p>
                             </div>
                             {!isFrozen && (
@@ -725,16 +733,15 @@ export function OwnerEstatePage() {
                                 className="btn-secondary text-xs py-1.5"
                               >
                                 <Plus className="h-3.5 w-3.5" />
-                                {showAddForm ? "Cancel" : "Add Nominee"}
+                                {showAddForm ? t("common.cancel") : t("ownerAssets.addNominee")}
                               </button>
                             )}
                           </div>
 
-                          {/* Allocation Meter */}
                           <div>
                             <div className="flex justify-between font-mono text-[11px] text-[#52525B] mb-1">
-                              <span>{totalNomPct}% allocated</span>
-                              <span>{remainingNomPct}% remaining</span>
+                              <span>{t("ownerAssets.allocatedPct", { pct: totalNomPct })}</span>
+                              <span>{t("ownerAssets.remainingPct", { pct: remainingNomPct })}</span>
                             </div>
                             <div className="h-1.5 w-full bg-[#E4E4E7] overflow-hidden">
                               <div
@@ -746,7 +753,7 @@ export function OwnerEstatePage() {
 
                           {assetNominations.length === 0 ? (
                             <div className="bg-white border border-dashed border-[#D4D4D8] p-4 text-xs text-[#71717A]">
-                              No nominees added yet. Click <strong>Add Nominee</strong> to assign a nominee share.
+                              {t("ownerAssets.noNominees")}
                             </div>
                           ) : (
                             <ul className="bg-white border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
@@ -757,18 +764,24 @@ export function OwnerEstatePage() {
                                 >
                                   <div>
                                     <div className="font-medium text-[#09090B]">
-                                      {n.nominee_name || `Person #${n.nominee_person_id}`}
+                                      {n.nominee_name || t("common.personNumber", { id: n.nominee_person_id })}
                                     </div>
                                     {n.is_minor && (
                                       <div className="font-mono text-[10px] text-[#71717A] mt-0.5">
-                                        MINOR · ADULT APPOINTEE: {n.appointee_name || "NONE"}
+                                        {t("ownerAssets.minorAppointee", { name: n.appointee_name || t("common.none") })}
                                       </div>
                                     )}
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <span className="font-mono font-semibold tabular-nums text-sm">{n.allocation_pct}%</span>
                                     <button type="button" className="btn-ghost text-xs text-red-700" disabled={isFrozen || mutating}
-                                      onClick={() => removeRecord("Remove this nomination?", () => api.removeNomination(asset.asset_id, n.nominee_person_id), "Removed nomination.")}>Remove</button>
+                                      onClick={() => removeRecord(
+                                        t("ownerAssets.confirmRemoveNomination"),
+                                        () => api.removeNomination(asset.asset_id, n.nominee_person_id),
+                                        t("ownerAssets.removedNomination")
+                                      )}>
+                                      {t("common.remove")}
+                                    </button>
                                   </div>
                                 </li>
                               ))}
@@ -795,12 +808,12 @@ export function OwnerEstatePage() {
                                 className="bg-white border border-[#09090B] p-4 space-y-3"
                               >
                                 <div className="font-mono text-[11px] uppercase font-semibold text-[#09090B]">
-                                  New Nominee Entry
+                                  {t("ownerAssets.newNomineeEntry")}
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                   <div>
                                     <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                                      Nominee Person
+                                      {t("ownerAssets.nomineePerson")}
                                     </label>
                                     <select
                                       required
@@ -808,17 +821,17 @@ export function OwnerEstatePage() {
                                       onChange={(e) => setNomineePersonId(e.target.value)}
                                       className="input-ledger text-xs py-1.5"
                                     >
-                                      <option value="">Select person...</option>
+                                      <option value="">{t("ownerAssets.selectPerson")}</option>
                                       {eligibleNominees.map((p) => (
                                         <option key={p.person_id} value={p.person_id}>
-                                          {p.display_name}{p.role === "CLAIMANT" ? " (Claimant)" : ""}
+                                          {p.display_name}{p.role === "CLAIMANT" ? ` ${t("ownerAssets.claimantTag")}` : ""}
                                         </option>
                                       ))}
                                     </select>
                                   </div>
                                   <div>
                                     <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                                      Share Percentage (1 – 100)
+                                      {t("ownerAssets.sharePercentage")}
                                     </label>
                                     <input
                                       type="number"
@@ -839,13 +852,13 @@ export function OwnerEstatePage() {
                                     checked={isMinor}
                                     onChange={(e) => setIsMinor(e.target.checked)}
                                   />
-                                  Nominee is under 18 (requires an adult appointee)
+                                  {t("ownerAssets.minorCheckbox")}
                                 </label>
 
                                 {isMinor && (
                                   <div>
                                     <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                                      Adult Appointee
+                                      {t("ownerAssets.adultAppointeeLabel")}
                                     </label>
                                     <select
                                       value={appointeePersonId}
@@ -853,12 +866,12 @@ export function OwnerEstatePage() {
                                       className="input-ledger text-xs py-1.5"
                                       required
                                     >
-                                      <option value="">Select adult appointee...</option>
+                                      <option value="">{t("ownerAssets.selectAppointee")}</option>
                                       {eligibleNominees
                                         .filter((p) => String(p.person_id) !== nomineePersonId)
                                         .map((p) => (
                                           <option key={p.person_id} value={p.person_id}>
-                                            {p.display_name}{p.role === "CLAIMANT" ? " (Claimant)" : ""}
+                                            {p.display_name}{p.role === "CLAIMANT" ? ` ${t("ownerAssets.claimantTag")}` : ""}
                                           </option>
                                         ))}
                                     </select>
@@ -872,7 +885,7 @@ export function OwnerEstatePage() {
                                       checked={alsoGrantClaimant}
                                       onChange={(e) => setAlsoGrantClaimant(e.target.checked)}
                                     />
-                                    Also grant post-release Claimant Access to <strong>{autoClaimant.display_name}</strong> (Statutory Nominee)
+                                    {t("ownerAssets.alsoGrantClaimant", { name: autoClaimant.display_name })}
                                   </label>
                                 )}
 
@@ -882,10 +895,10 @@ export function OwnerEstatePage() {
                                     onClick={() => setShowAddForm(false)}
                                     className="btn-secondary text-xs py-1.5"
                                   >
-                                    Cancel
+                                    {t("common.cancel")}
                                   </button>
                                   <button type="submit" className="btn-primary text-xs py-1.5">
-                                    Save Nominee
+                                    {t("ownerAssets.saveNominee")}
                                   </button>
                                 </div>
                               </form>
@@ -894,16 +907,15 @@ export function OwnerEstatePage() {
                         </div>
                       )}
 
-                      {/* TAB 2: CLAIMANT DESIGNATIONS */}
                       {activeTab === "designations" && (
                         <div className="space-y-4 max-w-2xl">
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
                               <h3 className="text-sm font-semibold text-[#09090B]">
-                                Post-Release Claimant Access
+                                {t("ownerAssets.claimantAccessTitle")}
                               </h3>
                               <p className="text-xs text-[#71717A] mt-0.5">
-                                Controls who can view this account after release — usually the same person as your nominee.
+                                {t("ownerAssets.claimantAccessHint")}
                               </p>
                             </div>
                             {!isFrozen && (
@@ -913,14 +925,14 @@ export function OwnerEstatePage() {
                                 className="btn-secondary text-xs py-1.5"
                               >
                                 <Plus className="h-3.5 w-3.5" />
-                                {showAddForm ? "Cancel" : "Add Claimant"}
+                                {showAddForm ? t("common.cancel") : t("ownerAssets.addClaimant")}
                               </button>
                             )}
                           </div>
 
                           {assetDesignations.length === 0 ? (
                             <div className="bg-white border border-dashed border-[#D4D4D8] p-4 text-xs text-[#71717A]">
-                              No claimant added yet. Unassigned accounts stay locked at release.
+                              {t("ownerAssets.noClaimants")}
                             </div>
                           ) : (
                             <ul className="bg-white border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
@@ -930,14 +942,14 @@ export function OwnerEstatePage() {
                                   className="px-4 py-3 flex items-center justify-between text-xs"
                                 >
                                   <span className="font-medium text-[#09090B]">
-                                    {d.claimant_name || `Person #${d.claimant_person_id}`}
+                                    {d.claimant_name || t("common.personNumber", { id: d.claimant_person_id })}
                                   </span>
                                   <div className="flex items-center gap-3">
-                                    <StatusBadge status={humanLabel(d.claim_route)} />
+                                    <StatusBadge status={d.claim_route} />
                                     {!isFrozen && (
                                       <button type="button" className="underline"
                                         onClick={() => handleRemoveDesignation(asset.asset_id, d.claimant_person_id)}>
-                                        Remove
+                                        {t("common.remove")}
                                       </button>
                                     )}
                                   </div>
@@ -952,12 +964,12 @@ export function OwnerEstatePage() {
                               className="bg-white border border-[#09090B] p-4 space-y-3"
                             >
                               <div className="font-mono text-[11px] uppercase font-semibold text-[#09090B]">
-                                Designate Claimant
+                                {t("ownerAssets.designateClaimant")}
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                   <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                                    Claimant Person
+                                    {t("ownerAssets.claimantPerson")}
                                   </label>
                                   <select
                                     required
@@ -965,7 +977,7 @@ export function OwnerEstatePage() {
                                     onChange={(e) => setClaimantPersonId(e.target.value)}
                                     className="input-ledger text-xs py-1.5"
                                   >
-                                    <option value="">Select claimant...</option>
+                                    <option value="">{t("ownerAssets.selectClaimant")}</option>
                                     {data.people.filter((p) => p.role === "CLAIMANT").map((p) => (
                                       <option key={p.person_id} value={p.person_id}>
                                         {p.display_name}
@@ -975,7 +987,7 @@ export function OwnerEstatePage() {
                                 </div>
                                 <div>
                                   <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                                    Claim Route
+                                    {t("ownerAssets.claimRoute")}
                                   </label>
                                   <select
                                     value={claimRoute}
@@ -984,7 +996,7 @@ export function OwnerEstatePage() {
                                   >
                                     {getClaimRoutesForAsset(asset.asset_type).map((r) => (
                                       <option key={r} value={r}>
-                                        {humanLabel(r)}
+                                        {label(r)}
                                       </option>
                                     ))}
                                   </select>
@@ -996,10 +1008,10 @@ export function OwnerEstatePage() {
                                   onClick={() => setShowAddForm(false)}
                                   className="btn-secondary text-xs py-1.5"
                                 >
-                                  Cancel
+                                  {t("common.cancel")}
                                 </button>
                                 <button type="submit" className="btn-primary text-xs py-1.5">
-                                  Save Designation
+                                  {t("ownerAssets.saveDesignation")}
                                 </button>
                               </div>
                             </form>
@@ -1007,16 +1019,15 @@ export function OwnerEstatePage() {
                         </div>
                       )}
 
-                      {/* TAB 3: OWNERSHIP SHARES */}
                       {activeTab === "ownership" && (
                         <div className="space-y-4 max-w-2xl">
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
                               <h3 className="text-sm font-semibold text-[#09090B]">
-                                Current Account Holders
+                                {t("ownerAssets.ownershipTitle")}
                               </h3>
                               <p className="text-xs text-[#71717A] mt-0.5">
-                                Who owns this account right now while the owner is alive. Only add another person for joint accounts.
+                                {t("ownerAssets.ownershipHint")}
                               </p>
                             </div>
                             {!isFrozen && (
@@ -1026,14 +1037,14 @@ export function OwnerEstatePage() {
                                 className="btn-secondary text-xs py-1.5"
                               >
                                 <Plus className="h-3.5 w-3.5" />
-                                {showAddForm ? "Cancel" : "Add Co-Holder"}
+                                {showAddForm ? t("common.cancel") : t("ownerAssets.addCoHolder")}
                               </button>
                             )}
                           </div>
 
                           {assetOwnership.length === 0 ? (
                             <div className="bg-white border border-dashed border-[#D4D4D8] p-4 text-xs text-[#71717A]">
-                              No ownership shares recorded yet.
+                              {t("ownerAssets.noOwnership")}
                             </div>
                           ) : (
                             <ul className="bg-white border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
@@ -1043,12 +1054,18 @@ export function OwnerEstatePage() {
                                   className="px-4 py-3 flex items-center justify-between text-xs"
                                 >
                                   <span className="font-medium text-[#09090B]">
-                                    {o.display_name || o.person_name || `Person #${o.person_id}`}
+                                    {o.display_name || o.person_name || t("common.personNumber", { id: o.person_id })}
                                   </span>
                                   <div className="flex items-center gap-2">
                                     <span className="font-mono font-semibold tabular-nums text-sm">{o.ownership_share}%</span>
                                     <button type="button" className="btn-ghost text-xs text-red-700" disabled={isFrozen || mutating}
-                                      onClick={() => removeRecord("Remove this ownership share?", () => api.removeOwnership(asset.asset_id, o.person_id), "Removed ownership share.")}>Remove</button>
+                                      onClick={() => removeRecord(
+                                        t("ownerAssets.confirmRemoveOwnership"),
+                                        () => api.removeOwnership(asset.asset_id, o.person_id),
+                                        t("ownerAssets.removedOwnership")
+                                      )}>
+                                      {t("common.remove")}
+                                    </button>
                                   </div>
                                 </li>
                               ))}
@@ -1061,12 +1078,12 @@ export function OwnerEstatePage() {
                               className="bg-white border border-[#09090B] p-4 space-y-3"
                             >
                               <div className="font-mono text-[11px] uppercase font-semibold text-[#09090B]">
-                                Add Joint Co-Holder
+                                {t("ownerAssets.addJointCoHolder")}
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                   <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                                    Co-Holder Person
+                                    {t("ownerAssets.coHolderPerson")}
                                   </label>
                                   <select
                                     required
@@ -1074,7 +1091,7 @@ export function OwnerEstatePage() {
                                     onChange={(e) => setOwnerPersonId(e.target.value)}
                                     className="input-ledger text-xs py-1.5"
                                   >
-                                    <option value="">Select co-holder...</option>
+                                    <option value="">{t("ownerAssets.selectCoHolder")}</option>
                                     {data.people
                                       .filter((p) => !assetOwnership.some((o) => o.person_id === p.person_id))
                                       .map((p) => (
@@ -1086,7 +1103,7 @@ export function OwnerEstatePage() {
                                 </div>
                                 <div>
                                   <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                                    Ownership Share (%)
+                                    {t("ownerAssets.ownershipSharePct")}
                                   </label>
                                   <input
                                     type="number"
@@ -1106,10 +1123,10 @@ export function OwnerEstatePage() {
                                   onClick={() => setShowAddForm(false)}
                                   className="btn-secondary text-xs py-1.5"
                                 >
-                                  Cancel
+                                  {t("common.cancel")}
                                 </button>
                                 <button type="submit" className="btn-primary text-xs py-1.5">
-                                  Save Co-Holder
+                                  {t("ownerAssets.saveCoHolder")}
                                 </button>
                               </div>
                             </form>

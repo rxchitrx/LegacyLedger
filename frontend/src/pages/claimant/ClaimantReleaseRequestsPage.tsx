@@ -4,24 +4,8 @@ import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { StepBar } from "../../components/StepBar";
-import { humanLabel } from "../../utils/labels";
+import { useI18n } from "../../i18n";
 import type { ClaimantEstateOption, ClaimantReleaseRequest } from "../../types";
-
-const RELEASE_STEPS = [
-  { label: "Upload Certificate", hint: "PDF or clear photo" },
-  { label: "Automated Check", hint: "Name, number & date" },
-  { label: "2-Min Safety Window", hint: "Owner can cancel if alive" },
-  { label: "Assets Unlocked", hint: "Appears in My Claims" },
-];
-
-function formatRemaining(deadlineIso: string | null, nowMs: number): string {
-  if (!deadlineIso) return "—";
-  const diffSec = Math.floor((new Date(deadlineIso).getTime() - nowMs) / 1000);
-  if (diffSec <= 0) return "Finishing unlock…";
-  const mins = String(Math.floor(diffSec / 60)).padStart(2, "0");
-  const secs = String(diffSec % 60).padStart(2, "0");
-  return `${mins}:${secs} left`;
-}
 
 function getLatestStep(req: ClaimantReleaseRequest | undefined): { step: number; failed: boolean } {
   if (!req) return { step: 0, failed: false };
@@ -32,6 +16,7 @@ function getLatestStep(req: ClaimantReleaseRequest | undefined): { step: number;
 }
 
 export function ClaimantReleaseRequestsPage() {
+  const { t, label, formatDateTime } = useI18n();
   const [requests, setRequests] = useState<ClaimantReleaseRequest[]>([]);
   const [estates, setEstates] = useState<ClaimantEstateOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,6 +28,22 @@ export function ClaimantReleaseRequestsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [nowMs, setNowMs] = useState<number>(Date.now());
 
+  const releaseSteps = [
+    { label: t("claimantRelease.step1Label"), hint: t("claimantRelease.step1Hint") },
+    { label: t("claimantRelease.step2Label"), hint: t("claimantRelease.step2Hint") },
+    { label: t("claimantRelease.step3Label"), hint: t("claimantRelease.step3Hint") },
+    { label: t("claimantRelease.step4Label"), hint: t("claimantRelease.step4Hint") },
+  ];
+
+  const formatRemaining = (deadlineIso: string | null): string => {
+    if (!deadlineIso) return "—";
+    const diffSec = Math.floor((new Date(deadlineIso).getTime() - nowMs) / 1000);
+    if (diffSec <= 0) return t("claimantRelease.finishingUnlock");
+    const mins = String(Math.floor(diffSec / 60)).padStart(2, "0");
+    const secs = String(diffSec % 60).padStart(2, "0");
+    return t("claimantRelease.timeLeft", { time: `${mins}:${secs}` });
+  };
+
   const loadAll = async () => {
     try {
       const [reqList, estList] = await Promise.all([
@@ -52,7 +53,7 @@ export function ClaimantReleaseRequestsPage() {
       setRequests(reqList);
       setEstates(estList);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load release requests");
+      setError(err instanceof Error ? err.message : t("claimantRelease.loadError"));
     } finally {
       setLoading(false);
     }
@@ -84,11 +85,11 @@ export function ClaimantReleaseRequestsPage() {
       if (res.certificate_check_outcome === "FAILED") {
         setError(res.reason);
       } else {
-        setNotice(`Release request submitted. ${res.reason}`);
+        setNotice(t("claimantRelease.submittedNotice", { reason: res.reason }));
       }
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to submit release request");
+      setError(err instanceof Error ? err.message : t("claimantRelease.submitError"));
     } finally {
       setSubmitting(false);
     }
@@ -129,15 +130,15 @@ export function ClaimantReleaseRequestsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          ASSET RELEASE
+          {t("claimantRelease.kicker")}
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">File Release Request</h1>
+        <h1 className="text-2xl font-semibold tracking-tight mt-1">{t("claimantRelease.title")}</h1>
         <p className="mt-1 text-xs text-[#71717A]">
-          Upload a death certificate showing the owner’s name, registration number, and date of death. Once verified, a 2-minute safety window starts before assets unlock.
+          {t("claimantRelease.subtitle")}
         </p>
       </div>
 
-      <StepBar steps={RELEASE_STEPS} currentStep={step} failed={failed} />
+      <StepBar steps={releaseSteps} currentStep={step} failed={failed} />
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
@@ -150,12 +151,12 @@ export function ClaimantReleaseRequestsPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <form onSubmit={handleSubmit} className="card-ledger p-5 space-y-4 h-fit">
           <div className="font-mono text-xs uppercase tracking-wider font-semibold">
-            Submit Death Certificate
+            {t("claimantRelease.formHeading")}
           </div>
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              Asset Owner
+              {t("claimantRelease.assetOwner")}
             </label>
             {eligibleEstates.length > 0 ? (
               <select
@@ -166,30 +167,30 @@ export function ClaimantReleaseRequestsPage() {
               >
                 {eligibleEstates.map((est) => (
                   <option key={est.estate_id} value={est.estate_id}>
-                    {est.owner_name} ({humanLabel(est.status)})
+                    {est.owner_name} ({label(est.status)})
                   </option>
                 ))}
               </select>
             ) : estates.length > 0 ? (
               <div className="border border-[#E4E4E7] bg-[#F8F8F9] p-3 text-xs text-[#52525B] space-y-1">
                 <div className="font-medium text-[#09090B]">
-                  No assigned asset owner is open for a new request.
+                  {t("claimantRelease.noEligibleOwners")}
                 </div>
                 {estates.map((est) => (
                   <div key={est.estate_id}>
-                    {est.owner_name} — {humanLabel(est.status)}
-                    {!est.demo_release_enabled ? " (not eligible for online release)" : ""}
+                    {est.owner_name} — {label(est.status)}
+                    {!est.demo_release_enabled ? ` ${t("claimantRelease.notOnlineEligible")}` : ""}
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-[#52525B]">No asset owner is currently assigned to you.</p>
+              <p className="text-xs text-[#52525B]">{t("claimantRelease.noAssignedOwner")}</p>
             )}
           </div>
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              Death Certificate (PDF, PNG, or JPEG)
+              {t("claimantRelease.fileLabel")}
             </label>
             <input
               type="file"
@@ -207,35 +208,35 @@ export function ClaimantReleaseRequestsPage() {
           >
             <Upload className="h-3.5 w-3.5" />
             {submitting
-              ? "Checking certificate…"
+              ? t("claimantRelease.checkingCert")
               : isDemoRetry
-              ? "Start verification window"
+              ? t("claimantRelease.startWindow")
               : isReplacement
-              ? "Upload replacement certificate"
-              : "Submit release request"}
+              ? t("claimantRelease.uploadReplacement")
+              : t("claimantRelease.submitRequest")}
           </button>
         </form>
 
         <div className="card-ledger lg:col-span-2 overflow-hidden">
           <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-xs uppercase tracking-wider font-semibold">
-            Submitted Requests ({requests.length})
+            {t("claimantRelease.submittedHeading", { count: requests.length })}
           </div>
 
           {loading ? (
-            <div className="p-6 font-mono text-xs text-[#71717A]">LOADING REQUESTS...</div>
+            <div className="p-6 font-mono text-xs text-[#71717A]">{t("claimantRelease.loadingRequests")}</div>
           ) : requests.length === 0 ? (
             <div className="p-8 text-center text-sm text-[#71717A]">
-              No release requests submitted yet.
+              {t("claimantRelease.emptyRequests")}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#E4E4E7] font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                    <th className="py-2.5 px-4">Asset Owner</th>
-                    <th className="py-2.5 px-4">Certificate Check</th>
-                    <th className="py-2.5 px-4">Status</th>
-                    <th className="py-2.5 px-4">Safety Window</th>
+                    <th className="py-2.5 px-4">{t("claimantRelease.colOwner")}</th>
+                    <th className="py-2.5 px-4">{t("claimantRelease.colCertCheck")}</th>
+                    <th className="py-2.5 px-4">{t("claimantRelease.colStatus")}</th>
+                    <th className="py-2.5 px-4">{t("claimantRelease.colSafetyWindow")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E4E4E7] text-xs">
@@ -248,7 +249,7 @@ export function ClaimantReleaseRequestsPage() {
                         <StatusBadge status={r.certificate_check_outcome} />
                         {r.status === "PENDING" && r.certificate_check_outcome === "FAILED" && (
                           <p className="mt-1 text-[#52525B]">
-                            {r.check_reason || "Upload a clearer copy."}
+                            {r.check_reason || t("claimantRelease.uploadClearerCopy")}
                           </p>
                         )}
                       </td>
@@ -258,12 +259,12 @@ export function ClaimantReleaseRequestsPage() {
                       <td className="py-3 px-4 font-mono tabular-nums text-[#52525B]">
                         {r.status === "PENDING"
                           ? r.veto_deadline_at
-                            ? formatRemaining(r.veto_deadline_at, nowMs)
+                            ? formatRemaining(r.veto_deadline_at)
                             : r.certificate_check_outcome === "PASSED"
-                            ? "Window not started"
-                            : "Needs new certificate"
+                            ? t("claimantRelease.windowNotStarted")
+                            : t("claimantRelease.needsNewCert")
                           : r.veto_deadline_at
-                          ? new Date(r.veto_deadline_at).toLocaleString()
+                          ? formatDateTime(r.veto_deadline_at)
                           : "—"}
                       </td>
                     </tr>

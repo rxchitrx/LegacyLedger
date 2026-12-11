@@ -7,7 +7,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
-import { humanLabel } from "../../utils/labels";
+import { useI18n } from "../../i18n";
 import type { AssetMetadata, DocumentVersion, ExtractionCandidate, Institution, OwnerAsset, OwnerDocument } from "../../types";
 
 const DOCUMENT_TYPES = [
@@ -35,27 +35,6 @@ interface DraftForm {
   raw_identifier: string;
   metadata: AssetMetadata;
   suggestedInstitution: string;
-}
-
-function normalizeFields(raw: ExtractionCandidate["extracted_fields"]): Array<{ label: string; value: string; confidence?: number }> {
-  if (Array.isArray(raw)) {
-    return raw.map((item) => ({
-      label: humanLabel(item.field),
-      value: item.field === "value_band"
-        ? humanLabel(String(item.value))
-        : item.field === "detected_amount" && typeof item.value === "number"
-          ? new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(item.value)
-          : String(item.value ?? ""),
-      confidence: item.confidence,
-    }));
-  }
-  if (raw && typeof raw === "object") {
-    return Object.entries(raw).map(([k, v]) => ({
-      label: humanLabel(k),
-      value: String(v ?? ""),
-    }));
-  }
-  return [];
 }
 
 function institutionKey(name: string) {
@@ -95,17 +74,12 @@ function buildInitialDraft(cand: ExtractionCandidate, institutions: Institution[
   };
 }
 
-function classificationText(type: string, confidence?: number) {
-  if (type === "UNKNOWN") return "Document type could not be detected.";
-  const score = confidence == null ? "" : ` · ${Math.round(confidence * 100)}% confidence`;
-  return `Detected ${humanLabel(type)}${score}`;
-}
-
 function DocumentVersionHistory({ doc, editable, onUploaded }: {
   doc: OwnerDocument;
   editable: boolean;
   onUploaded: () => Promise<void>;
 }) {
+  const { t, label, locale, formatDateTime } = useI18n();
   const [versions, setVersions] = useState<DocumentVersion[] | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -133,11 +107,11 @@ function DocumentVersionHistory({ doc, editable, onUploaded }: {
       const uploaded = await api.uploadDocumentVersion(doc.document_id, file);
       setFile(null);
       form.reset();
-      setNotice(`Version ${uploaded.version_number} uploaded.`);
+      setNotice(t("ownerDocs.versionUploaded", { number: uploaded.version_number }));
       setVersions(await api.listDocumentVersions(doc.document_id));
       await onUploaded();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not upload this version.");
+      setError(err instanceof Error ? err.message : t("ownerDocs.versionUploadError"));
     } finally {
       setBusy(false);
     }
@@ -147,16 +121,19 @@ function DocumentVersionHistory({ doc, editable, onUploaded }: {
     <div className="space-y-3">
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       {notice && <p role="status" className="text-sm">{notice}</p>}
-      {!versions && !error && <p role="status">Loading version history…</p>}
-      {versions?.length === 0 && <p>No encrypted versions are available.</p>}
+      {!versions && !error && <p role="status">{t("ownerDocs.loadingHistory")}</p>}
+      {versions?.length === 0 && <p>{t("ownerDocs.noVersions")}</p>}
       <ul className="divide-y divide-zinc-200">
         {versions?.map((version) => (
           <li key={version.version_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
             <div className="min-w-0">
-              <p className="break-all font-medium">v{version.version_number} · {version.filename || "Document"}{version.is_latest && " · Latest"}</p>
+              <p className="break-all font-medium">
+                v{version.version_number} · {version.filename || label("DOCUMENT")}
+                {version.is_latest && ` · ${t("ownerDocs.latest")}`}
+              </p>
               <p className="text-zinc-600">
-                {version.uploaded_at && new Date(version.uploaded_at).toLocaleString()}
-                {version.size_bytes != null && ` · ${new Intl.NumberFormat().format(version.size_bytes)} bytes`}
+                {version.uploaded_at && formatDateTime(version.uploaded_at)}
+                {version.size_bytes != null && ` · ${t("ownerDocs.bytes", { count: new Intl.NumberFormat(locale).format(version.size_bytes) })}`}
               </p>
             </div>
             <DocumentActions file={{ ...doc, ...version, source_kind: "OWNER_VAULT" }} />
@@ -166,14 +143,14 @@ function DocumentVersionHistory({ doc, editable, onUploaded }: {
       {doc.document_type !== "DEATH_CERTIFICATE" && (
         <form onSubmit={upload} className="flex flex-wrap items-end gap-2">
           <label className="min-w-0">
-            <span className="mb-1 block font-medium">New version file</span>
+            <span className="mb-1 block font-medium">{t("ownerDocs.newVersionFile")}</span>
             <input type="file" className="max-w-full" accept=".pdf,.png,.jpg,.jpeg,.txt"
               disabled={!editable || busy} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
           </label>
           <button type="submit" className="btn-secondary" disabled={!editable || busy || !file}>
-            {busy ? "Uploading…" : "Upload new version"}
+            {busy ? t("ownerDocs.uploading") : t("ownerDocs.uploadNewVersion")}
           </button>
-          {!editable && <p className="w-full text-zinc-600">New versions are locked while the asset vault is frozen.</p>}
+          {!editable && <p className="w-full text-zinc-600">{t("ownerDocs.versionLocked")}</p>}
         </form>
       )}
     </div>
@@ -181,6 +158,7 @@ function DocumentVersionHistory({ doc, editable, onUploaded }: {
 }
 
 export function OwnerDocumentsPage() {
+  const { t, label, locale, formatDateTime } = useI18n();
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [docs, setDocs] = useState<OwnerDocument[]>([]);
   const [assets, setAssets] = useState<OwnerAsset[]>([]);
@@ -203,6 +181,33 @@ export function OwnerDocumentsPage() {
   const [uploading, setUploading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const normalizeFields = (raw: ExtractionCandidate["extracted_fields"]): Array<{ label: string; value: string; confidence?: number }> => {
+    if (Array.isArray(raw)) {
+      return raw.map((item) => ({
+        label: label(item.field),
+        value: item.field === "value_band"
+          ? label(String(item.value))
+          : item.field === "detected_amount" && typeof item.value === "number"
+            ? new Intl.NumberFormat(locale, { style: "currency", currency: "INR" }).format(item.value)
+            : String(item.value ?? ""),
+        confidence: item.confidence,
+      }));
+    }
+    if (raw && typeof raw === "object") {
+      return Object.entries(raw).map(([k, v]) => ({
+        label: label(k),
+        value: String(v ?? ""),
+      }));
+    }
+    return [];
+  };
+
+  const classificationText = (type: string, confidence?: number) => {
+    if (type === "UNKNOWN") return t("ownerDocs.unknownType");
+    if (confidence == null) return t("ownerDocs.detectedType", { type: label(type) });
+    return t("ownerDocs.detectedTypeWithConfidence", { type: label(type), confidence: Math.round(confidence * 100) });
+  };
+
   const loadData = async () => {
     try {
       const [docList, estateRes, extList] = await Promise.all([
@@ -221,7 +226,7 @@ export function OwnerDocumentsPage() {
       }
       setDrafts(nextDrafts);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load documents");
+      setError(err instanceof Error ? err.message : t("ownerDocs.loadError"));
     } finally {
       setLoading(false);
     }
@@ -260,11 +265,11 @@ export function OwnerDocumentsPage() {
       setConsistencyWarnings(res.consistency_warnings);
       const detected = classificationText(res.detected_document_type, res.classification_confidence);
       setNotice(res.extraction_id
-        ? `${detected} · Review the detected account details below.`
-        : `Document uploaded. ${detected}`);
+        ? t("ownerDocs.uploadedReviewNotice", { detected })
+        : t("ownerDocs.uploadedNotice", { detected }));
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
+      setError(err instanceof Error ? err.message : t("ownerDocs.uploadError"));
     } finally {
       setUploading(false);
     }
@@ -284,10 +289,10 @@ export function OwnerDocumentsPage() {
         raw_identifier: draft.raw_identifier.trim(),
         ...draft.metadata,
       });
-      setNotice("Asset saved to your asset vault.");
+      setNotice(t("ownerDocs.assetSaved"));
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Confirmation failed");
+      setError(err instanceof Error ? err.message : t("ownerDocs.confirmError"));
     } finally {
       setBusyId(null);
     }
@@ -299,24 +304,24 @@ export function OwnerDocumentsPage() {
     try {
       await api.dismissExtraction(id);
       setCandidates((current) => current.filter((candidate) => candidate.extraction_id !== id));
-      setNotice("Import dismissed. The encrypted file is still in your vault.");
+      setNotice(t("ownerDocs.importDismissed"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not dismiss the import.");
+      setError(err instanceof Error ? err.message : t("ownerDocs.dismissError"));
     } finally {
       setBusyId(null);
     }
   };
 
   const handleDelete = async (docId: number) => {
-    if (!window.confirm(`Delete document #${docId}? Its encrypted file will also be removed.`)) return;
+    if (!window.confirm(t("ownerDocs.confirmDeleteDoc", { id: docId }))) return;
     setError(null);
     setNotice(null);
     try {
       await api.deleteOwnerDocument(docId);
-      setNotice(`Deleted document #${docId}.`);
+      setNotice(t("ownerDocs.deletedDoc", { id: docId }));
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Delete failed");
+      setError(err instanceof Error ? err.message : t("ownerDocs.deleteError"));
     }
   };
 
@@ -324,11 +329,11 @@ export function OwnerDocumentsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          ENCRYPTED VAULT
+          {t("ownerDocs.kicker")}
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Documents &amp; Imports</h1>
+        <h1 className="text-2xl font-semibold tracking-tight mt-1">{t("ownerDocs.title")}</h1>
         <p className="mt-1 text-xs text-[#71717A]">
-          Upload bank, mutual-fund, or policy documents. Files are encrypted automatically, and detected account details appear below for confirmation.
+          {t("ownerDocs.subtitle")}
         </p>
       </div>
 
@@ -338,7 +343,7 @@ export function OwnerDocumentsPage() {
         <div role="status" className="mb-6 border border-[#09090B] bg-[#F8F8F9] px-4 py-3 font-mono text-xs flex items-center justify-between">
           <span>{notice}</span>
           <button onClick={() => setNotice(null)} className="underline ml-4">
-            DISMISS
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -346,8 +351,10 @@ export function OwnerDocumentsPage() {
       {consistencyWarnings.length > 0 && (
         <div role="status" className="mb-6 border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           <div className="flex items-center justify-between gap-3">
-            <p className="font-semibold">Review differences with linked assets</p>
-            <button type="button" onClick={() => setConsistencyWarnings([])} className="text-xs underline">Dismiss</button>
+            <p className="font-semibold">{t("ownerDocs.reviewDifferences")}</p>
+            <button type="button" onClick={() => setConsistencyWarnings([])} className="text-xs underline">
+              {t("common.dismiss")}
+            </button>
           </div>
           <ul className="mt-1 list-disc space-y-1 pl-5">
             {consistencyWarnings.map((warning) => <li key={warning}>{warning}</li>)}
@@ -355,16 +362,15 @@ export function OwnerDocumentsPage() {
         </div>
       )}
 
-      {/* INLINE PENDING OCR IMPORTS (NO PAGE-HOPPING, NO RAW JSON DUMP) */}
       {candidates.length > 0 && (
         <div className="mb-8 space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-[#09090B]">
-                Review Detected Accounts ({candidates.length})
+                {t("ownerDocs.reviewDetectedHeading", { count: candidates.length })}
               </h2>
               <p className="text-xs text-[#71717A]">
-                Confirm the details read from your uploaded file, then click Save to My Assets.
+                {t("ownerDocs.reviewDetectedSubtitle")}
               </p>
             </div>
           </div>
@@ -378,23 +384,23 @@ export function OwnerDocumentsPage() {
                   <div className="text-xs font-semibold text-[#09090B]">
                     {cand.detected_document_type
                       ? classificationText(cand.detected_document_type, cand.classification_confidence)
-                      : "Detected Account Details"}
+                      : t("ownerDocs.detectedAccountDetails")}
                   </div>
                   <div className="flex items-center gap-2">
                     <StatusBadge status={cand.status} />
                     <button className="btn-secondary text-xs" type="button" disabled={!editable || busyId === cand.extraction_id}
-                      onClick={() => dismiss(cand.extraction_id)}>Dismiss</button>
+                      onClick={() => dismiss(cand.extraction_id)}>{t("common.dismiss")}</button>
                   </div>
                 </div>
 
                 <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <div>
                     <div className="font-mono text-[11px] uppercase tracking-wider text-[#52525B] mb-2">
-                      Extracted from Document
+                      {t("ownerDocs.extractedFromDoc")}
                     </div>
                     {readableFields.length === 0 ? (
                       <div className="border border-dashed border-[#D4D4D8] p-4 text-xs text-[#71717A]">
-                        No fields could be auto-detected from this file — enter the details on the right to save it.
+                        {t("ownerDocs.noFieldsExtracted")}
                       </div>
                     ) : (
                       <ul className="border border-[#E4E4E7] divide-y divide-[#E4E4E7] bg-[#FAFAFA]">
@@ -418,12 +424,12 @@ export function OwnerDocumentsPage() {
                   {draft && (
                     <form onSubmit={(e) => handleConfirm(e, cand.extraction_id)} className="space-y-3">
                       <div className="font-mono text-[11px] uppercase tracking-wider text-[#52525B]">
-                        Confirm Details to Save to Your Assets
+                        {t("ownerDocs.confirmDetailsHeading")}
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                            Institution
+                            {t("ownerDocs.institution")}
                           </label>
                           <select
                             required
@@ -433,7 +439,7 @@ export function OwnerDocumentsPage() {
                             }
                             className="input-ledger text-xs py-1.5"
                           >
-                            <option value="">Select an institution</option>
+                            <option value="">{t("ownerDocs.selectInstitution")}</option>
                             {institutions.map((inst) => (
                               <option key={inst.institution_id} value={inst.institution_id}>
                                 {inst.name}
@@ -449,7 +455,7 @@ export function OwnerDocumentsPage() {
                         </div>
                         <div>
                           <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                            Asset Type
+                            {t("ownerAssets.assetType")}
                           </label>
                           <select
                             required
@@ -459,9 +465,9 @@ export function OwnerDocumentsPage() {
                             }
                             className="input-ledger text-xs py-1.5"
                           >
-                            {ASSET_TYPES.map((t) => (
-                              <option key={t} value={t}>
-                                {humanLabel(t)}
+                            {ASSET_TYPES.map((typeKey) => (
+                              <option key={typeKey} value={typeKey}>
+                                {label(typeKey)}
                               </option>
                             ))}
                           </select>
@@ -469,7 +475,7 @@ export function OwnerDocumentsPage() {
                       </div>
                       <div>
                         <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                          Account / Folio / Policy Number
+                          {t("ownerDocs.identifierLabel")}
                         </label>
                         <input
                           type="text"
@@ -479,11 +485,11 @@ export function OwnerDocumentsPage() {
                           onChange={(e) =>
                             setDrafts((p) => ({ ...p, [cand.extraction_id]: { ...draft, raw_identifier: e.target.value } }))
                           }
-                          placeholder="Enter the full identifier"
+                          placeholder={t("ownerDocs.identifierPlaceholder")}
                           className="input-ledger font-mono text-xs py-1.5"
                         />
                         <p className="mt-1 text-[11px] text-[#71717A]">
-                          Enter the full unmasked number from your original document (not XXXX-…).
+                          {t("ownerDocs.identifierHint")}
                         </p>
                       </div>
                       <AssetMetadataInputs value={draft.metadata} onChange={(metadata) =>
@@ -491,7 +497,7 @@ export function OwnerDocumentsPage() {
                       } />
                       <button type="submit" disabled={!editable || busyId === cand.extraction_id} className="btn-primary w-full">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        {busyId === cand.extraction_id ? "SAVING TO MY ASSETS..." : "CONFIRM & SAVE TO MY ASSETS"}
+                        {busyId === cand.extraction_id ? t("ownerDocs.savingToAssets") : t("ownerDocs.confirmAndSave")}
                       </button>
                     </form>
                   )}
@@ -502,25 +508,24 @@ export function OwnerDocumentsPage() {
         </div>
       )}
 
-      {/* UPLOAD FORM + VAULT TABLE */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <form onSubmit={handleUpload} className="card-ledger p-5 space-y-4 h-fit">
           <div className="font-mono text-xs uppercase tracking-wider font-semibold">
-            Upload Statement or Proof
+            {t("ownerDocs.uploadHeading")}
           </div>
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              Document Type
+              {t("ownerDocs.documentType")}
             </label>
             <select
               value={documentType}
               onChange={(e) => setDocumentType(e.target.value)}
               className="input-ledger text-xs"
             >
-              {DOCUMENT_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {humanLabel(t)}
+              {DOCUMENT_TYPES.map((typeKey) => (
+                <option key={typeKey} value={typeKey}>
+                  {label(typeKey)}
                 </option>
               ))}
             </select>
@@ -528,7 +533,7 @@ export function OwnerDocumentsPage() {
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              File (.pdf, .png, .jpg, .txt · Max 10 MB)
+              {t("ownerDocs.fileLabel")}
             </label>
             <input
               type="file"
@@ -542,7 +547,7 @@ export function OwnerDocumentsPage() {
           {assets.length > 0 && (
             <div>
               <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1.5">
-                Link to Existing Assets (Optional)
+                {t("ownerDocs.linkExistingAssets")}
               </label>
               <div className="max-h-40 overflow-y-auto border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
                 {assets.map((a) => (
@@ -556,7 +561,7 @@ export function OwnerDocumentsPage() {
                       onChange={() => toggleAsset(a.asset_id)}
                     />
                     <span className="truncate">
-                      {a.institution_name} · {humanLabel(a.asset_type)} ({a.account_mask})
+                      {a.institution_name} · {label(a.asset_type)} ({a.account_mask})
                     </span>
                   </label>
                 ))}
@@ -566,31 +571,31 @@ export function OwnerDocumentsPage() {
 
           <button type="submit" disabled={!editable || uploading || !file} className="btn-primary w-full">
             <Upload className="h-3.5 w-3.5" />
-            {uploading ? "ENCRYPTING & SCANNING..." : "UPLOAD & SCAN STATEMENT"}
+            {uploading ? t("ownerDocs.encryptingScanning") : t("ownerDocs.uploadAndScan")}
           </button>
         </form>
 
         <div className="card-ledger lg:col-span-2 overflow-hidden">
           <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-xs uppercase tracking-wider font-semibold">
-            Encrypted Vault Files ({docs.length})
+            {t("ownerDocs.vaultFilesHeading", { count: docs.length })}
           </div>
 
           {loading ? (
-            <div className="p-6 font-mono text-xs text-[#71717A]">LOADING VAULT...</div>
+            <div className="p-6 font-mono text-xs text-[#71717A]">{t("ownerDocs.loadingVault")}</div>
           ) : docs.length === 0 ? (
             <div className="p-8 text-center text-sm text-[#71717A]">
-              No documents uploaded yet. Upload a statement on the left to encrypt and scan it.
+              {t("ownerDocs.emptyVault")}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#E4E4E7] font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                    <th className="py-2.5 px-4">File</th>
-                    <th className="py-2.5 px-4">Type</th>
-                    <th className="py-2.5 px-4">Linked Assets</th>
-                    <th className="py-2.5 px-4">Uploaded</th>
-                    <th className="py-2.5 px-4 text-right">Actions</th>
+                    <th className="py-2.5 px-4">{t("ownerDocs.colFile")}</th>
+                    <th className="py-2.5 px-4">{t("ownerDocs.colType")}</th>
+                    <th className="py-2.5 px-4">{t("ownerDocs.colLinkedAssets")}</th>
+                    <th className="py-2.5 px-4">{t("ownerDocs.colUploaded")}</th>
+                    <th className="py-2.5 px-4 text-right">{t("ownerDocs.colActions")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E4E4E7] text-xs">
@@ -599,36 +604,38 @@ export function OwnerDocumentsPage() {
                     <tr className="hover:bg-[#F8F8F9]">
                       <td className="py-3 px-4">
                         <div className="font-medium text-[#09090B]">
-                          {doc.filename || `document_${doc.document_id}`}
+                          {doc.filename || t("common.documentNumber", { id: doc.document_id })}
                         </div>
                         {doc.version_count > 0 && (
                           <span className="mt-1 inline-block rounded border border-zinc-200 px-1.5 py-0.5 text-zinc-600">
-                            v{doc.version_count}{doc.version_count > 1 && ` · ${doc.version_count} versions`}
+                            {doc.version_count > 1
+                              ? t("ownerAssetDocs.versions", { count: doc.version_count })
+                              : `v${doc.version_count}`}
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4">{humanLabel(doc.document_type)}</td>
+                      <td className="py-3 px-4">{label(doc.document_type)}</td>
                       <td className="py-3 px-4 text-[#52525B]">
                         {doc.asset_ids.length > 0
                           ? doc.asset_ids
                               .map((id) => {
                                 const match = assets.find((a) => a.asset_id === id);
-                                return match ? match.institution_name : `Asset #${id}`;
+                                return match ? match.institution_name : t("common.assetNumber", { id });
                               })
                               .join(", ")
                           : "—"}
                       </td>
                       <td className="py-3 px-4 font-mono text-[#71717A] tabular-nums">
-                        {doc.uploaded_at ? new Date(doc.uploaded_at).toLocaleString() : "—"}
+                        {formatDateTime(doc.uploaded_at)}
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="inline-flex flex-wrap items-center justify-end gap-1">
                           <DocumentActions file={{ ...doc, source_kind: "OWNER_VAULT" }} />
                           <button type="button" className="btn-ghost text-xs" aria-expanded={historyId === doc.document_id}
                             onClick={() => setHistoryId(historyId === doc.document_id ? null : doc.document_id)}>
-                            {historyId === doc.document_id ? "Close history" : "History / New Version"}
+                            {historyId === doc.document_id ? t("ownerDocs.closeHistory") : t("ownerDocs.historyNewVersion")}
                           </button>
-                          <button type="button" disabled={!editable} onClick={() => handleDelete(doc.document_id)} className="btn-ghost" title="Delete Document">
+                          <button type="button" disabled={!editable} onClick={() => handleDelete(doc.document_id)} className="btn-ghost" title={t("ownerDocs.deleteDocTitle")}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>

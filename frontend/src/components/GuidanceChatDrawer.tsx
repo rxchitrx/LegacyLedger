@@ -1,23 +1,29 @@
 import React, { useEffect, useRef, useState } from "react";
 import { BookOpen, ExternalLink, Globe, MessageSquare, Send, X } from "lucide-react";
 import { api } from "../api/client";
+import { useI18n } from "../i18n";
+import type { TranslationKey } from "../i18n/translations/en";
 import type { QAResponse } from "../types";
+import { FormattedMarkdown } from "./FormattedMarkdown";
+import { VoiceInputButton } from "./VoiceInputButton";
+import { REPLY_LANGUAGES, replyLanguageLabel } from "../utils/languages";
+import type { ResponseLanguage } from "../utils/languages";
 
-const ASSET_CLASSES = [
-  { value: "", label: "All topics" },
-  { value: "BANK_ACCOUNT", label: "Bank" },
-  { value: "FIXED_DEPOSIT", label: "FD" },
-  { value: "MUTUAL_FUND", label: "Mutual Fund" },
-  { value: "DEMAT_EQUITY", label: "Demat" },
-  { value: "INSURANCE", label: "Insurance" },
-  { value: "PPF_EPF", label: "PPF / EPF" },
+const ASSET_CLASSES: { value: string; labelKey: TranslationKey }[] = [
+  { value: "", labelKey: "assistant.topicAll" },
+  { value: "BANK_ACCOUNT", labelKey: "assistant.topicBank" },
+  { value: "FIXED_DEPOSIT", labelKey: "assistant.topicFd" },
+  { value: "MUTUAL_FUND", labelKey: "assistant.topicMf" },
+  { value: "DEMAT_EQUITY", labelKey: "assistant.topicDemat" },
+  { value: "INSURANCE", labelKey: "assistant.topicInsurance" },
+  { value: "PPF_EPF", labelKey: "assistant.topicPpfEpf" },
 ];
 
-const STARTER_QUESTIONS = [
-  "What is missing on my assets or claims right now?",
-  "What documents are needed for a bank account nominee claim?",
-  "How long does a bank have to settle a deceased claim?",
-  "How does mutual fund transmission work for a minor nominee?",
+const STARTER_KEYS: TranslationKey[] = [
+  "assistant.starter1",
+  "assistant.starter2",
+  "assistant.starter3",
+  "assistant.starter4",
 ];
 
 interface ChatMessage {
@@ -32,115 +38,23 @@ interface ChatMessage {
   error?: boolean;
 }
 
-function renderInline(text: string): React.ReactNode[] {
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\))/g;
-  const parts = text.split(pattern);
-  return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={idx} className="font-semibold text-[#09090B]">{part.slice(2, -2)}</strong>;
-    }
-    if (part.startsWith("`") && part.endsWith("`")) {
-      return (
-        <code key={idx} className="font-mono text-[11px] bg-[#F4F4F5] px-1 py-0.5">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    const linkMatch = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
-    if (linkMatch) {
-      return (
-        <a
-          key={idx}
-          href={linkMatch[2]}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline text-[#09090B] hover:text-[#52525B]"
-        >
-          {linkMatch[1]}
-        </a>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-}
-
-function FormattedMarkdown({ text }: { text: string }) {
-  const rawLines = text.trim().split("\n");
-  const nodes: React.ReactNode[] = [];
-  let i = 0;
-
-  while (i < rawLines.length) {
-    const line = rawLines[i].trim();
-    if (!line) {
-      i += 1;
-      continue;
-    }
-
-    if (/^[-*•]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < rawLines.length && /^[-*•]\s+/.test(rawLines[i].trim())) {
-        items.push(rawLines[i].trim().replace(/^[-*•]\s+/, ""));
-        i += 1;
-      }
-      nodes.push(
-        <ul key={`ul-${i}`} className="list-disc pl-4 space-y-1">
-          {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
-          ))}
-        </ul>
-      );
-      continue;
-    }
-
-    if (/^\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < rawLines.length && /^\d+\.\s+/.test(rawLines[i].trim())) {
-        items.push(rawLines[i].trim().replace(/^\d+\.\s+/, ""));
-        i += 1;
-      }
-      nodes.push(
-        <ol key={`ol-${i}`} className="list-decimal pl-4 space-y-1">
-          {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
-          ))}
-        </ol>
-      );
-      continue;
-    }
-
-    const paraLines: string[] = [];
-    while (
-      i < rawLines.length &&
-      rawLines[i].trim() &&
-      !/^[-*•]\s+/.test(rawLines[i].trim()) &&
-      !/^\d+\.\s+/.test(rawLines[i].trim())
-    ) {
-      paraLines.push(rawLines[i].trim());
-      i += 1;
-    }
-    nodes.push(
-      <p key={`p-${i}`}>
-        {paraLines.map((l, idx) => (
-          <React.Fragment key={idx}>
-            {idx > 0 && <br />}
-            {renderInline(l)}
-          </React.Fragment>
-        ))}
-      </p>
-    );
-  }
-
-  return <div className="space-y-2 leading-relaxed">{nodes}</div>;
-}
-
 export function GuidanceChatDrawer() {
+  const { t, language: uiLanguage } = useI18n();
   const [open, setOpen] = useState(false);
   const [assetClass, setAssetClass] = useState("");
   const [useWebSearch, setUseWebSearch] = useState(true);
   const [input, setInput] = useState("");
+  const [voiceStatus, setVoiceStatus] = useState("");
+  const [replyLanguage, setReplyLanguage] = useState<ResponseLanguage>(
+    uiLanguage === "english" ? "auto" : uiLanguage
+  );
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setReplyLanguage(uiLanguage === "english" ? "auto" : uiLanguage);
+  }, [uiLanguage]);
 
   useEffect(() => {
     if (open && scrollRef.current) {
@@ -148,9 +62,16 @@ export function GuidanceChatDrawer() {
     }
   }, [messages, open, loading]);
 
+  const matchTypeLabel = (matchType: string) => {
+    if (matchType === "hybrid") return t("assistant.matchHybrid");
+    if (matchType === "semantic") return t("assistant.matchSemantic");
+    if (matchType === "keyword") return t("assistant.matchKeyword");
+    return matchType;
+  };
+
   const sendQuestion = async (raw: string) => {
     const q = raw.trim();
-    if (q.length < 3 || loading) return;
+    if (q.length < 3 || loading || voiceStatus) return;
 
     const history = messages
       .filter((m) => !m.error)
@@ -173,6 +94,7 @@ export function GuidanceChatDrawer() {
         top_k: 3,
         history,
         use_web_search: useWebSearch,
+        response_language: replyLanguage,
       });
       const reply: ChatMessage = {
         id: `a-${Date.now()}`,
@@ -191,7 +113,7 @@ export function GuidanceChatDrawer() {
         {
           id: `e-${Date.now()}`,
           role: "assistant",
-          text: err instanceof Error ? err.message : "Could not fetch guidance right now.",
+          text: err instanceof Error ? err.message : t("assistant.fetchError"),
           error: true,
         },
       ]);
@@ -202,7 +124,7 @@ export function GuidanceChatDrawer() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    sendQuestion(input);
+    if (!voiceStatus) sendQuestion(input);
   };
 
   return (
@@ -212,26 +134,26 @@ export function GuidanceChatDrawer() {
           type="button"
           onClick={() => setOpen(true)}
           className="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2 bg-[#09090B] text-white px-4 py-2.5 text-xs font-mono uppercase tracking-wider shadow-lg hover:bg-[#27272A] transition-colors"
-          aria-label="Open LegacyLedger Assistant"
+          aria-label={t("assistant.openAria")}
         >
           <MessageSquare className="h-4 w-4" />
-          Ask Assistant
+          {t("assistant.openButton")}
         </button>
       )}
 
       {open && (
         <aside
           className="fixed bottom-6 right-6 z-50 w-[min(430px,calc(100vw-2rem))] h-[min(620px,calc(100vh-5rem))] bg-white border-2 border-[#09090B] shadow-2xl flex flex-col"
-          aria-label="LegacyLedger Assistant"
+          aria-label={t("assistant.title")}
         >
           {/* Header */}
           <div className="px-4 py-3 bg-[#09090B] text-white flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <BookOpen className="h-4 w-4 shrink-0" />
               <div className="min-w-0">
-                <div className="text-xs font-semibold tracking-tight">LegacyLedger Assistant</div>
+                <div className="text-xs font-semibold tracking-tight">{t("assistant.title")}</div>
                 <div className="font-mono text-[10px] text-white/70 truncate">
-                  Asset vault and claim guidance
+                  {t("assistant.subtitle")}
                 </div>
               </div>
             </div>
@@ -244,10 +166,10 @@ export function GuidanceChatDrawer() {
                     ? "bg-white text-[#09090B] border-white"
                     : "bg-transparent text-white/70 border-white/30 hover:text-white"
                 }`}
-                title="Toggle live Z.AI web search"
+                title={t("assistant.webToggleTitle")}
               >
                 <Globe className="h-3 w-3" />
-                Web {useWebSearch ? "ON" : "OFF"}
+                {useWebSearch ? t("assistant.webOn") : t("assistant.webOff")}
               </button>
               {messages.length > 0 && (
                 <button
@@ -255,14 +177,17 @@ export function GuidanceChatDrawer() {
                   onClick={() => setMessages([])}
                   className="font-mono text-[10px] uppercase text-white/70 hover:text-white underline"
                 >
-                  Clear
+                  {t("common.clear")}
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={() => {
+                  setVoiceStatus("");
+                  setOpen(false);
+                }}
                 className="p-1 text-white/80 hover:text-white"
-                aria-label="Close assistant"
+                aria-label={t("assistant.closeAria")}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -282,33 +207,51 @@ export function GuidanceChatDrawer() {
                     : "bg-white text-[#52525B] border-[#E4E4E7] hover:border-[#09090B]"
                 }`}
               >
-                {opt.label}
+                {t(opt.labelKey)}
               </button>
             ))}
           </div>
+
+          <label className="flex items-center gap-2 border-b border-[#E4E4E7] px-3 py-1.5 text-xs">
+            {t("assistant.replyLanguage")}
+            <select
+              className="input-ledger !w-auto !py-1 text-xs"
+              value={replyLanguage}
+              onChange={(event) => setReplyLanguage(event.target.value as ResponseLanguage)}
+            >
+              {REPLY_LANGUAGES.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {value === "auto" ? t("assistant.languageAuto") : label}
+                </option>
+              ))}
+            </select>
+          </label>
 
           {/* Message history */}
           <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
             {messages.length === 0 ? (
               <div className="space-y-3">
                 <p className="text-xs text-[#52525B] leading-relaxed">
-                  Ask in English, Hindi, Hinglish, Marathi, Tamil, Telugu, Kannada, or Bengali.
+                  {t("assistant.supportedLanguagesHint")}
                 </p>
                 <div className="space-y-1.5">
                   <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                    Try asking
+                    {t("assistant.tryAsking")}
                   </div>
-                  {STARTER_QUESTIONS.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      disabled={loading}
-                      onClick={() => sendQuestion(q)}
-                      className="w-full text-left text-xs px-3 py-2 border border-[#E4E4E7] bg-[#F8F8F9] hover:border-[#09090B] text-[#09090B] transition-colors"
-                    >
-                      {q}
-                    </button>
-                  ))}
+                  {STARTER_KEYS.map((key) => {
+                    const q = t(key);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        disabled={loading}
+                        onClick={() => sendQuestion(q)}
+                        className="w-full text-left text-xs px-3 py-2 border border-[#E4E4E7] bg-[#F8F8F9] hover:border-[#09090B] text-[#09090B] transition-colors"
+                      >
+                        {q}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
@@ -328,16 +271,21 @@ export function GuidanceChatDrawer() {
                     >
                       <FormattedMarkdown text={m.text} />
 
+                      {m.retrievalInfo && (
+                        m.retrievalInfo.detected_language !== "english" || m.retrievalInfo.response_language !== "english"
+                      ) && (
+                        <p className="text-[11px] text-[#52525B]">
+                          {t("assistant.detectedReply", {
+                            detected: replyLanguageLabel(m.retrievalInfo.detected_language),
+                            reply: replyLanguageLabel(m.retrievalInfo.response_language),
+                          })}
+                        </p>
+                      )}
+
                       {m.citations && m.citations.length > 0 && (
                         <div className="pt-2 border-t border-[#E4E4E7] space-y-1.5">
                           <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                            Regulatory Library ({m.citations.length})
-                            {m.retrievalInfo?.backend && (
-                              <span className="normal-case tracking-normal capitalize" title={m.retrievalInfo.model ?? undefined}>
-                                {" · "}{m.retrievalInfo.detected_language}
-                                {m.retrievalInfo.backend === "hash" && " · Offline search"}
-                              </span>
-                            )}
+                            {t("assistant.regulatoryLibrary", { count: m.citations.length })}
                           </div>
                           {m.citations.map((c) => (
                             <div key={c.chunk_id} className="bg-white border border-[#E4E4E7] p-2 space-y-0.5">
@@ -345,8 +293,8 @@ export function GuidanceChatDrawer() {
                                 <span className="font-medium text-[11px] text-[#09090B]">
                                   {c.section_ref}
                                   {c.match_type && (
-                                    <span className="ml-1.5 inline-block border border-[#E4E4E7] px-1 text-[9px] font-normal capitalize text-[#52525B]">
-                                      {c.match_type}
+                                    <span className="ml-1.5 inline-block border border-[#E4E4E7] px-1 text-[9px] font-normal text-[#52525B]">
+                                      {matchTypeLabel(c.match_type)}
                                     </span>
                                   )}
                                 </span>
@@ -357,7 +305,7 @@ export function GuidanceChatDrawer() {
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 font-mono text-[10px] underline shrink-0 text-[#52525B] hover:text-[#09090B]"
                                   >
-                                    Source
+                                    {t("common.source")}
                                     <ExternalLink className="h-2.5 w-2.5" />
                                   </a>
                                 )}
@@ -373,7 +321,7 @@ export function GuidanceChatDrawer() {
                       {m.webSources && m.webSources.length > 0 && (
                         <div className="pt-2 border-t border-[#E4E4E7] space-y-1.5">
                           <div className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                            Web Sources ({m.webSources.length})
+                            {t("assistant.webSources", { count: m.webSources.length })}
                           </div>
                           <ul className="space-y-1">
                             {m.webSources.map((w, idx) => (
@@ -385,7 +333,7 @@ export function GuidanceChatDrawer() {
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1 font-mono text-[10px] underline shrink-0 text-[#52525B] hover:text-[#09090B]"
                                 >
-                                  Open
+                                  {t("common.open")}
                                   <ExternalLink className="h-2.5 w-2.5" />
                                 </a>
                               </li>
@@ -396,7 +344,7 @@ export function GuidanceChatDrawer() {
 
                       {((m.citations && m.citations.length > 0) || (m.webSources && m.webSources.length > 0)) && (
                         <p className="pt-2 border-t border-[#E4E4E7] text-[10px] text-[#71717A] leading-snug">
-                          General procedural guidance only — confirm with your institution or legal counsel; does not alter checklist rules.
+                          {t("assistant.disclaimer")}
                         </p>
                       )}
                     </div>
@@ -406,25 +354,33 @@ export function GuidanceChatDrawer() {
             )}
 
             {loading && (
-              <div className="font-mono text-[11px] text-[#71717A]">Thinking &amp; searching…</div>
+              <div className="font-mono text-[11px] text-[#71717A]">{t("assistant.thinking")}</div>
             )}
           </div>
 
+          <p role="status" className="px-3 text-xs text-[#52525B]">{voiceStatus}</p>
           {/* Input form */}
           <form onSubmit={handleSubmit} className="p-3 border-t border-[#E4E4E7] bg-white flex gap-2">
             <input
               type="text"
+              aria-label={t("assistant.questionAria")}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about an asset, claim, or release…"
+              placeholder={t("assistant.placeholder")}
               maxLength={500}
               className="input-ledger text-xs py-2 flex-1"
             />
+            <VoiceInputButton
+              language={replyLanguage}
+              disabled={loading}
+              onStatusChange={setVoiceStatus}
+              onFinalTranscript={(text) => setInput(text.slice(0, 500))}
+            />
             <button
               type="submit"
-              disabled={loading || input.trim().length < 3}
+              disabled={loading || Boolean(voiceStatus) || input.trim().length < 3}
               className="btn-primary px-3 py-2"
-              aria-label="Send question"
+              aria-label={t("assistant.sendAria")}
             >
               <Send className="h-3.5 w-3.5" />
             </button>

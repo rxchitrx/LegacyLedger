@@ -1,24 +1,25 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { downloadDocument, fetchDocument } from "../api/client";
+import { useI18n } from "../i18n";
 import type { PreviewDocument } from "../types";
-import { humanLabel } from "../utils/labels";
 
 type Preview =
   | { kind: "loading" | "unsupported" }
   | { kind: "pdf" | "image" | "text" | "error"; value: string };
 
-export function releaseDate(date: string | null | undefined) {
-  return date ? new Date(date).toLocaleDateString(undefined, {
+export function releaseDate(date: string | null | undefined, locale?: string, unavailable = "Date unavailable") {
+  return date ? new Date(date).toLocaleDateString(locale, {
     year: "numeric", month: "short", day: "numeric",
-  }) : "Date unavailable";
+  }) : unavailable;
 }
 
 export function DocumentPreviewModal({ file, onClose }: { file: PreviewDocument; onClose: () => void }) {
+  const { t, label, formatDate } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const [preview, setPreview] = useState<Preview>({ kind: "loading" });
   const [downloadError, setDownloadError] = useState("");
-  const filename = file.filename || `Document ${file.document_id}`;
+  const filename = file.filename || t("common.documentNumber", { id: file.document_id });
 
   useEffect(() => {
     const modal = dialog.current;
@@ -49,7 +50,7 @@ export function DocumentPreviewModal({ file, onClose }: { file: PreviewDocument;
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          setPreview({ kind: "error", value: error instanceof Error ? error.message : "Could not load the preview." });
+          setPreview({ kind: "error", value: error instanceof Error ? error.message : t("preview.loadError") });
         }
       }
     }
@@ -58,14 +59,14 @@ export function DocumentPreviewModal({ file, onClose }: { file: PreviewDocument;
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [file.document_id, file.version_id]);
+  }, [file.document_id, file.version_id, t]);
 
   const download = async () => {
     setDownloadError("");
     try {
       await downloadDocument(file.document_id, filename, file.version_id);
     } catch (error) {
-      setDownloadError(error instanceof Error ? error.message : "Could not download the file.");
+      setDownloadError(error instanceof Error ? error.message : t("preview.downloadError"));
     }
   };
 
@@ -76,32 +77,33 @@ export function DocumentPreviewModal({ file, onClose }: { file: PreviewDocument;
         <div className="min-w-0 space-y-1">
           <h2 id={heading} className="break-all text-lg font-semibold">{filename}</h2>
           <p className="text-sm text-zinc-600">
-            {humanLabel(file.document_type)}
-            {file.source_kind && ` · ${humanLabel(file.source_kind)}`}
-            {file.owner_name && ` · From ${file.owner_name}`}
-            {file.released_at && ` · Released ${releaseDate(file.released_at)}`}
+            {label(file.document_type)}
+            {file.source_kind && ` · ${label(file.source_kind)}`}
+            {file.owner_name && ` · ${t("common.fromOwner", { owner: file.owner_name })}`}
+            {file.released_at && ` · ${t("common.releasedOn", { date: formatDate(file.released_at) })}`}
           </p>
-          {file.uploader_name && <p className="text-xs text-zinc-600">Uploaded by {file.uploader_name}</p>}
+          {file.uploader_name && <p className="text-xs text-zinc-600">{t("common.uploadedBy", { name: file.uploader_name })}</p>}
         </div>
         <div className="flex gap-2">
-          <button className="btn-secondary" type="button" onClick={download}>Download</button>
-          <button className="btn-ghost" type="button" autoFocus onClick={onClose}>Close</button>
+          <button className="btn-secondary" type="button" onClick={download}>{t("common.download")}</button>
+          <button className="btn-ghost" type="button" autoFocus onClick={onClose}>{t("common.close")}</button>
         </div>
       </header>
       {downloadError && <p role="alert" className="px-4 py-2 text-sm text-red-700">{downloadError}</p>}
       <div className="bg-zinc-50 p-4">
-        {preview.kind === "loading" && <p role="status">Loading preview…</p>}
+        {preview.kind === "loading" && <p role="status">{t("preview.loading")}</p>}
         {preview.kind === "pdf" && <iframe title={filename} src={preview.value} className="h-[65vh] w-full border-0" />}
         {preview.kind === "image" && <img src={preview.value} alt={filename} className="mx-auto max-h-[65vh] max-w-full object-contain" />}
         {preview.kind === "text" && <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap break-words text-sm">{preview.value}</pre>}
-        {preview.kind === "unsupported" && <p>Preview is unavailable for this file type. Use Download to open it.</p>}
+        {preview.kind === "unsupported" && <p>{t("preview.unsupported")}</p>}
         {preview.kind === "error" && <p role="alert">{preview.value}</p>}
       </div>
     </dialog>
   );
 }
 
-export function DocumentActions({ file, previewLabel = "Preview" }: { file: PreviewDocument; previewLabel?: string }) {
+export function DocumentActions({ file, previewLabel }: { file: PreviewDocument; previewLabel?: string }) {
+  const { t } = useI18n();
   const [showPreview, setShowPreview] = useState(false);
   const [error, setError] = useState("");
   const [downloading, setDownloading] = useState(false);
@@ -112,7 +114,7 @@ export function DocumentActions({ file, previewLabel = "Preview" }: { file: Prev
     try {
       await downloadDocument(file.document_id, file.filename || undefined, file.version_id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not download the file.");
+      setError(err instanceof Error ? err.message : t("preview.downloadError"));
     } finally {
       setDownloading(false);
     }
@@ -121,8 +123,12 @@ export function DocumentActions({ file, previewLabel = "Preview" }: { file: Prev
   return (
     <div>
       <div className="flex flex-wrap gap-1">
-        <button type="button" className="btn-secondary px-2 py-1 text-xs" onClick={() => setShowPreview(true)}>{previewLabel}</button>
-        <button type="button" className="btn-ghost px-2 py-1 text-xs" disabled={downloading} onClick={download}>Download</button>
+        <button type="button" className="btn-secondary px-2 py-1 text-xs" onClick={() => setShowPreview(true)}>
+          {previewLabel || t("common.preview")}
+        </button>
+        <button type="button" className="btn-ghost px-2 py-1 text-xs" disabled={downloading} onClick={download}>
+          {t("common.download")}
+        </button>
       </div>
       {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
       {showPreview && <DocumentPreviewModal file={file} onClose={() => setShowPreview(false)} />}

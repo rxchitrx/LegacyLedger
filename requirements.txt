@@ -14,3 +14,6 @@ tokenizers>=0.23.3
 huggingface-hub>=2.7.0
 rapidfuzz>=3.14.0
 indic-transliteration>=2.3.0
+faster-whisper>=1.2.0
+# faster-whisper 1.2.x still passes metadata_errors to av.open during decoding.
+av<19

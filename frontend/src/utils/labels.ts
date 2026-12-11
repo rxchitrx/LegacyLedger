@@ -45,6 +45,8 @@ const LABEL_MAP: Record<string, string> = {
   BETWEEN_5L_15L: "₹5 Lakh – ₹15 Lakh",
   OVER_15L: "Over ₹15 Lakh",
   UNKNOWN: "Not specified",
+  WORKFLOW_EXPLAINED: "Claim Walkthrough Generated",
+  VOICE_QUERY_TRANSCRIBED: "Voice Question Transcribed",
   DOCUMENT_VERSION_UPLOADED: "Document Version Uploaded",
   DPDP_DATA_ERASURE_COMPLETED: "Account Erasure Completed",
   DPDP_ERASURE_BLOCKED_ACTIVE_WORKFLOW: "Account Erasure Held for Active Claim",

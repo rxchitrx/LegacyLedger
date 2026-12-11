@@ -1,6 +1,7 @@
 import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { I18nProvider, useI18n } from "./i18n";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { ReleaseSummaryPage } from "./pages/shared/ReleaseSummaryPage";
@@ -18,10 +19,11 @@ import type { UserRole } from "./types";
 
 function RequireRole({ role, children }: { role: UserRole; children: React.ReactNode }) {
   const { user, loading } = useAuth();
+  const { t } = useI18n();
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center font-mono text-xs text-[#71717A]">
-        HYDRATING SESSION...
+        {t("common.hydratingSession")}
       </div>
     );
   }
@@ -41,8 +43,9 @@ function RootRedirect() {
 
 export function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <I18nProvider>
+      <AuthProvider>
+        <BrowserRouter>
         <Routes>
           <Route path="/" element={<RootRedirect />} />
           <Route path="/login" element={<LoginPage />} />
@@ -85,7 +88,8 @@ export function App() {
           <Route path="*" element={<RootRedirect />} />
         </Routes>
       </BrowserRouter>
-    </AuthProvider>
+      </AuthProvider>
+    </I18nProvider>
   );
 }
 

@@ -3,6 +3,7 @@ import { CheckCircle2 } from "lucide-react";
 import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useI18n } from "../../i18n";
 import type { ExtractionCandidate, Institution } from "../../types";
 
 const ASSET_TYPES = [
@@ -43,7 +44,7 @@ function buildInitialDraft(
   const detectedId = String(
     fields.raw_identifier ||
       fields.account_number ||
-        fields.folio_number ||
+      fields.folio_number ||
       fields.policy_number ||
       ""
   );
@@ -62,6 +63,7 @@ function buildInitialDraft(
 }
 
 export function OwnerExtractionsPage() {
+  const { t, label, formatDateTime } = useI18n();
   const [candidates, setCandidates] = useState<ExtractionCandidate[]>([]);
   const [institutions, setInstitutions] = useState<Institution[]>([]);
   const [drafts, setDrafts] = useState<Record<string, DraftForm>>({});
@@ -84,7 +86,7 @@ export function OwnerExtractionsPage() {
       }
       setDrafts(nextDrafts);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load extraction candidates");
+      setError(err instanceof Error ? err.message : t("extractions.loadError"));
     } finally {
       setLoading(false);
     }
@@ -115,12 +117,10 @@ export function OwnerExtractionsPage() {
         asset_type: draft.asset_type,
         raw_identifier: draft.raw_identifier.trim(),
       });
-      setNotice(
-        `Promoted extraction ${extractionId} to PostgreSQL asset registry and purged temporary MongoDB candidate.`
-      );
+      setNotice(t("extractions.promotedNotice", { id: extractionId }));
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Confirmation failed");
+      setError(err instanceof Error ? err.message : t("ownerDocs.confirmError"));
     } finally {
       setBusyId(null);
     }
@@ -130,9 +130,9 @@ export function OwnerExtractionsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          HUMAN-IN-THE-LOOP OCR PROMOTION
+          {t("extractions.kicker")}
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Extraction Review</h1>
+        <h1 className="text-2xl font-semibold tracking-tight mt-1">{t("extractions.title")}</h1>
       </div>
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -144,10 +144,10 @@ export function OwnerExtractionsPage() {
       )}
 
       {loading ? (
-        <div className="font-mono text-xs text-[#71717A]">LOADING PENDING EXTRACTIONS...</div>
+        <div className="font-mono text-xs text-[#71717A]">{t("extractions.loading")}</div>
       ) : candidates.length === 0 ? (
         <div className="card-ledger p-8 text-center text-sm text-[#71717A]">
-          No pending extraction candidates. Upload a statement in the Documents Vault to generate candidates.
+          {t("extractions.empty")}
         </div>
       ) : (
         <div className="space-y-6">
@@ -161,7 +161,7 @@ export function OwnerExtractionsPage() {
                       {cand.extraction_id}
                     </span>
                     <span className="font-mono text-[11px] text-[#71717A]">
-                      DOC #{cand.pg_document_id} · ENGINE: {cand.engine}
+                      {t("common.documentNumber", { id: cand.pg_document_id })} · {cand.engine}
                     </span>
                   </div>
                   <StatusBadge status={cand.status} />
@@ -170,13 +170,13 @@ export function OwnerExtractionsPage() {
                 <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <div>
                     <div className="font-mono text-[11px] uppercase tracking-wider text-[#52525B] mb-2">
-                      Extracted Fields (Temporary MongoDB Staging)
+                      {t("extractions.stagedFields")}
                     </div>
                     <pre className="bg-[#F8F8F9] border border-[#E4E4E7] p-3 font-mono text-xs overflow-x-auto leading-relaxed">
                       {JSON.stringify(cand.extracted_fields, null, 2)}
                     </pre>
                     <div className="mt-2 font-mono text-[10px] text-[#71717A]">
-                      EXTRACTED AT: {new Date(cand.created_at).toLocaleString()}
+                      {t("extractions.extractedAt", { time: formatDateTime(cand.created_at) })}
                     </div>
                   </div>
 
@@ -186,12 +186,12 @@ export function OwnerExtractionsPage() {
                       className="space-y-3"
                     >
                       <div className="font-mono text-[11px] uppercase tracking-wider text-[#52525B]">
-                        Verify & Save to My Assets
+                        {t("extractions.verifyHeading")}
                       </div>
 
                       <div>
                         <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                          Institution
+                          {t("ownerDocs.institution")}
                         </label>
                         <select
                           required
@@ -211,7 +211,7 @@ export function OwnerExtractionsPage() {
 
                       <div>
                         <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                          Asset Type
+                          {t("ownerAssets.assetType")}
                         </label>
                         <select
                           required
@@ -221,9 +221,9 @@ export function OwnerExtractionsPage() {
                           }
                           className="input-ledger font-mono text-xs"
                         >
-                          {ASSET_TYPES.map((t) => (
-                            <option key={t} value={t}>
-                              {t}
+                          {ASSET_TYPES.map((typeKey) => (
+                            <option key={typeKey} value={typeKey}>
+                              {label(typeKey)}
                             </option>
                           ))}
                         </select>
@@ -231,7 +231,7 @@ export function OwnerExtractionsPage() {
 
                       <div>
                         <label className="block font-mono text-[10px] uppercase text-[#52525B] mb-1">
-                          Raw Account / Folio / Policy Identifier
+                          {t("extractions.rawIdentifier")}
                         </label>
                         <input
                           type="text"
@@ -241,7 +241,7 @@ export function OwnerExtractionsPage() {
                           onChange={(e) =>
                             updateDraft(cand.extraction_id, { raw_identifier: e.target.value })
                           }
-                          placeholder="Enter the full identifier"
+                          placeholder={t("ownerDocs.identifierPlaceholder")}
                           className="input-ledger font-mono text-xs"
                         />
                       </div>
@@ -253,8 +253,8 @@ export function OwnerExtractionsPage() {
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {busyId === cand.extraction_id
-                          ? "PROMOTING..."
-                          : "CONFIRM & PROMOTE ASSET"}
+                          ? t("extractions.promoting")
+                          : t("extractions.confirmPromote")}
                       </button>
                     </form>
                   )}

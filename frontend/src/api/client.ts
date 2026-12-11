@@ -19,7 +19,9 @@ import type {
   QASource,
   ReleaseSummaryResponse,
   WorkflowDetail,
+  WorkflowExplanation,
 } from "../types";
+import type { ResponseLanguage, WorkflowLanguage } from "../utils/languages";
 
 export const OWNER_RELEASE_VETOED = "legacyledger:owner-release-vetoed";
 
@@ -242,6 +244,11 @@ export const api = {
     request(`/workflows/${workflowId}/documents`, { method: "POST", body: formData }),
   deleteClaimProof: (workflowId: number, documentId: number) =>
     request(`/workflows/${workflowId}/documents/${documentId}`, { method: "DELETE" }),
+  explainWorkflow: (workflowId: number, language: WorkflowLanguage) =>
+    request<WorkflowExplanation>(`/workflows/${workflowId}/explain`, {
+      method: "POST",
+      body: JSON.stringify({ language }),
+    }),
   getWorkflowDetail: (workflowId: number) => request<WorkflowDetail>(`/workflows/${workflowId}`),
   updateChecklistItem: (workflowId: number, itemId: number, status: "PENDING" | "COMPLETED") =>
     request(`/workflows/${workflowId}/checklist/${itemId}`, {
@@ -275,12 +282,24 @@ export const api = {
 
   // Guidance Q&A
   getQASources: () => request<QASource[]>("/qa/sources"),
+  transcribeVoice: (audioBlob: Blob, filename: string, language: ResponseLanguage, signal?: AbortSignal) => {
+    const body = new FormData();
+    body.append("audio", audioBlob, filename);
+    body.append("language", language);
+    return request<{
+      text: string;
+      detected_language: string;
+      language_probability: number;
+      duration_seconds: number;
+    }>("/qa/transcribe", { method: "POST", body, signal });
+  },
   askQA: (payload: {
     question: string;
     asset_class?: string;
     top_k?: number;
     history?: { role: "user" | "assistant"; content: string }[];
     use_web_search?: boolean;
+    response_language?: ResponseLanguage;
   }) =>
     request<QAResponse>("/qa/ask", {
       method: "POST",

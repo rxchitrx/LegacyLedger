@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
+import { useI18n } from "../../i18n";
 import type { OwnerEstateResponse } from "../../types";
-import { humanLabel } from "../../utils/labels";
 
 interface Props {
   data: OwnerEstateResponse;
@@ -66,6 +66,7 @@ function cubicPath(x1: number, y1: number, x2: number, y2: number): string {
 }
 
 export function EstateGraphView({ data, onSelectAsset }: Props) {
+  const { t, label, badge } = useI18n();
   const [hovered, setHovered] = useState<HoverTarget>(null);
   const [pinned, setPinned] = useState<HoverTarget>(null);
   const activeFocus = pinned ?? hovered;
@@ -87,7 +88,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
       const shares = data.ownership_shares.filter((o) => o.asset_id === asset.asset_id);
       if (shares.length > 0) {
         for (const s of shares) {
-          const name = s.display_name || s.person_name || peopleById.get(s.person_id)?.display_name || `Person #${s.person_id}`;
+          const name = s.display_name || s.person_name || peopleById.get(s.person_id)?.display_name || t("common.personNumber", { id: s.person_id });
           const existing = holderMap.get(s.person_id);
           holderMap.set(s.person_id, {
             person_id: s.person_id,
@@ -102,7 +103,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
           });
         }
       } else if (ownerPersonId !== null) {
-        const name = peopleById.get(ownerPersonId)?.display_name || "Asset Owner";
+        const name = peopleById.get(ownerPersonId)?.display_name || t("graph.assetOwner");
         const existing = holderMap.get(ownerPersonId);
         holderMap.set(ownerPersonId, {
           person_id: ownerPersonId,
@@ -134,7 +135,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
         const existing = recipientMap.get("unassigned");
         recipientMap.set("unassigned", {
           id: "unassigned",
-          name: "Unassigned",
+          name: t("graph.unassigned"),
           nominationCount: 0,
           claimantCount: (existing?.claimantCount ?? 0) + 1,
         });
@@ -145,7 +146,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
           nominationPct: null,
           hasClaimantAccess: false,
           isMinor: false,
-          label: "None assigned",
+          label: t("graph.noneAssigned"),
         });
         continue;
       }
@@ -157,7 +158,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
           nom?.nominee_name ||
           desig?.claimant_name ||
           peopleById.get(pid)?.display_name ||
-          `Person #${pid}`;
+          t("common.personNumber", { id: pid });
 
         const existing = recipientMap.get(pid);
         recipientMap.set(pid, {
@@ -169,13 +170,13 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
 
         const pct = nom ? Number(nom.allocation_pct) : null;
         const hasClaimantAccess = Boolean(desig);
-        let label = "";
+        let edgeLabel = "";
         if (pct !== null && hasClaimantAccess) {
-          label = `${pct}% · Claimant`;
+          edgeLabel = t("graph.pctClaimant", { pct });
         } else if (pct !== null) {
-          label = `${pct}% · Nominee`;
+          edgeLabel = t("graph.pctNominee", { pct });
         } else {
-          label = humanLabel(desig?.claim_route || "Claimant");
+          edgeLabel = label(desig?.claim_route || "claimant_designation");
         }
 
         rEdges.push({
@@ -185,7 +186,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
           nominationPct: pct,
           hasClaimantAccess,
           isMinor: Boolean(nom?.is_minor),
-          label,
+          label: edgeLabel,
         });
       }
     }
@@ -202,7 +203,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
       leftEdges: lEdges,
       rightEdges: rEdges,
     };
-  }, [data]);
+  }, [data, t, label]);
 
   const maxRows = Math.max(holders.length, data.assets.length, recipients.length, 1);
   const contentH = maxRows * NODE_H + (maxRows - 1) * NODE_GAP;
@@ -270,22 +271,31 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
     if (pinned.kind === "holder") {
       const h = holders.find((x) => x.person_id === pinned.id);
       if (!h) return null;
-      return `${h.name} · Account holder on ${h.assetCount} ${h.assetCount === 1 ? "asset" : "assets"}`;
+      return h.assetCount === 1
+        ? t("graph.pinnedHolderOne", { name: h.name, count: h.assetCount })
+        : t("graph.pinnedHolderMany", { name: h.name, count: h.assetCount });
     }
     if (pinned.kind === "recipient") {
       const r = recipients.find((x) => x.id === pinned.id);
       if (!r) return null;
       if (r.id === "unassigned") {
-        return `${r.claimantCount} ${r.claimantCount === 1 ? "asset has" : "assets have"} no nominee or claimant yet`;
+        return r.claimantCount === 1
+          ? t("graph.pinnedUnassignedOne", { count: r.claimantCount })
+          : t("graph.pinnedUnassignedMany", { count: r.claimantCount });
       }
       const nomEdges = rightEdges.filter((e) => e.recipientId === r.id && e.nominationPct !== null);
       const avgPct = nomEdges.length
         ? Math.round(nomEdges.reduce((s, e) => s + (e.nominationPct ?? 0), 0) / nomEdges.length)
         : null;
-      return `${r.name} · ${r.nominationCount} ${r.nominationCount === 1 ? "nomination" : "nominations"}${avgPct !== null ? ` (avg ${avgPct}%)` : ""} · ${r.claimantCount} claimant ${r.claimantCount === 1 ? "assignment" : "assignments"}`;
+      return t("graph.pinnedRecipient", {
+        name: r.name,
+        nom: r.nominationCount,
+        avg: avgPct !== null ? t("graph.avgShare", { pct: avgPct }) : "",
+        claim: r.claimantCount,
+      });
     }
     return null;
-  }, [pinned, holders, recipients, rightEdges]);
+  }, [pinned, holders, recipients, rightEdges, t]);
 
   return (
     <div className="card-ledger overflow-hidden">
@@ -293,23 +303,23 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-2">
             <span className="inline-block w-6 border-t-2 border-[#09090B]" />
-            Nominee + Claimant Access
+            {t("graph.legendSolid")}
           </span>
           <span className="inline-flex items-center gap-2">
             <span className="inline-block w-6 border-t-2 border-dashed border-[#71717A]" />
-            Nominee only / Claimant only / Unassigned
+            {t("graph.legendDashed")}
           </span>
         </div>
         <span className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-          Click a person to pin · Click an asset to edit
+          {t("graph.hint")}
         </span>
       </div>
 
       {pinnedSummary && (
         <div className="px-5 py-2.5 bg-white border-b border-[#E4E4E7] flex items-center justify-between gap-3 text-xs">
-          <span className="font-medium text-[#09090B]">Pinned: {pinnedSummary}</span>
+          <span className="font-medium text-[#09090B]">{t("graph.pinned", { summary: pinnedSummary })}</span>
           <button type="button" onClick={() => setPinned(null)} className="font-mono text-[11px] underline text-[#52525B] hover:text-[#09090B]">
-            Clear pin
+            {t("graph.clearPin")}
           </button>
         </div>
       )}
@@ -319,20 +329,18 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
           viewBox={`0 0 ${SVG_W} ${svgH}`}
           className="w-full min-w-[780px] h-auto select-none"
           role="img"
-          aria-label="Asset ownership, assets, and nominee allocation graph"
+          aria-label={t("graph.ariaLabel")}
         >
-          {/* Column headers */}
           <text x={COL_LEFT_X} y={24} className="fill-[#71717A] text-[10px] font-mono uppercase tracking-wider">
-            ACCOUNT HOLDERS ({holders.length})
+            {t("graph.colHolders", { count: holders.length })}
           </text>
           <text x={COL_MID_X} y={24} className="fill-[#71717A] text-[10px] font-mono uppercase tracking-wider">
-            REGISTERED ASSETS ({data.assets.length})
+            {t("graph.colAssets", { count: data.assets.length })}
           </text>
           <text x={COL_RIGHT_X} y={24} className="fill-[#71717A] text-[10px] font-mono uppercase tracking-wider">
-            NOMINEES &amp; CLAIMANTS ({recipients.filter((r) => r.id !== "unassigned").length})
+            {t("graph.colRecipients", { count: recipients.filter((r) => r.id !== "unassigned").length })}
           </text>
 
-          {/* Left edges: Holder -> Asset */}
           {leftEdges.map((edge) => {
             const y1 = (holderY.get(edge.holderId) ?? 0) + NODE_H / 2;
             const y2 = (assetY.get(edge.assetId) ?? 0) + NODE_H / 2;
@@ -366,7 +374,6 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
             );
           })}
 
-          {/* Right edges: Asset -> Nominee/Claimant */}
           {rightEdges.map((edge) => {
             const y1 = (assetY.get(edge.assetId) ?? 0) + NODE_H / 2;
             const y2 = (recipientY.get(edge.recipientId) ?? 0) + NODE_H / 2;
@@ -376,7 +383,7 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
             const isSolid = edge.nominationPct !== null && edge.hasClaimantAccess;
             const midX = (x1 + x2) / 2;
             const midY = (y1 + y2) / 2;
-            const pillW = Math.max(82, edge.label.length * 6.4 + 18);
+            const pillW = Math.max(82, edge.label.length * 7 + 18);
 
             return (
               <g key={edge.key} style={{ opacity: active ? 1 : 0.14, transition: "opacity 150ms" }}>
@@ -409,7 +416,6 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
             );
           })}
 
-          {/* Left nodes: Holders */}
           {holders.map((holder) => {
             const y = holderY.get(holder.person_id) ?? 0;
             const active = isHolderHighlighted(holder.person_id);
@@ -436,13 +442,14 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
                   {truncate(holder.name, 22)}
                 </text>
                 <text x={14} y={47} className="fill-[#71717A] text-[11px] font-mono">
-                  {holder.assetCount} {holder.assetCount === 1 ? "asset held" : "assets held"}
+                  {holder.assetCount === 1
+                    ? t("graph.holderCountOne", { count: holder.assetCount })
+                    : t("graph.holderCountMany", { count: holder.assetCount })}
                 </text>
               </g>
             );
           })}
 
-          {/* Middle nodes: Assets */}
           {data.assets.map((asset) => {
             const y = assetY.get(asset.asset_id) ?? 0;
             const active = isAssetHighlighted(asset.asset_id);
@@ -468,41 +475,40 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
                   height={NODE_H}
                   rx={2}
                   fill={isHovered ? "#F8F8F9" : "#FFFFFF"}
-                  stroke={isHovered ? "#09090B" : "#09090B"}
+                  stroke="#09090B"
                   strokeWidth={isHovered ? 2 : 1.1}
                 />
                 <text x={14} y={24} className="fill-[#09090B] text-[13px] font-semibold">
-                  {truncate(asset.institution_name || `Asset #${asset.asset_id}`, 24)}
+                  {truncate(asset.institution_name || t("common.assetNumber", { id: asset.asset_id }), 22)}
                 </text>
                 <text x={14} y={42} className="fill-[#52525B] text-[11px] font-mono">
-                  #{asset.asset_id} · {humanLabel(asset.asset_type)}
+                  #{asset.asset_id} · {label(asset.asset_type)}
                 </text>
                 <text x={14} y={58} className="fill-[#71717A] text-[10px] font-mono">
                   {asset.account_mask}
                 </text>
-                <g transform={`translate(${COL_MID_W - 64}, 14)`}>
+                <g transform={`translate(${COL_MID_W - 68}, 14)`}>
                   <rect
-                    width={52}
+                    width={58}
                     height={18}
                     rx={2}
                     fill={isReady ? "#09090B" : "#F4F4F5"}
                     stroke={isReady ? "#09090B" : "#D4D4D8"}
                   />
                   <text
-                    x={26}
+                    x={29}
                     y={9}
                     textAnchor="middle"
                     dominantBaseline="central"
                     className={`text-[9px] font-mono uppercase ${isReady ? "fill-white" : "fill-[#52525B]"}`}
                   >
-                    {isReady ? "Ready" : "Pending"}
+                    {badge(isReady ? "READY" : "PENDING")}
                   </text>
                 </g>
               </g>
             );
           })}
 
-          {/* Right nodes: Nominees & Claimants */}
           {recipients.map((rec) => {
             const y = recipientY.get(rec.id) ?? 0;
             const active = isRecipientHighlighted(rec.id);
@@ -536,8 +542,10 @@ export function EstateGraphView({ data, onSelectAsset }: Props) {
                 </text>
                 <text x={14} y={47} className="fill-[#71717A] text-[10px] font-mono">
                   {isUnassigned
-                    ? `${rec.claimantCount} ${rec.claimantCount === 1 ? "asset" : "assets"} unassigned`
-                    : `${rec.nominationCount} nom · ${rec.claimantCount} claimant`}
+                    ? rec.claimantCount === 1
+                      ? t("graph.unassignedCountOne", { count: rec.claimantCount })
+                      : t("graph.unassignedCountMany", { count: rec.claimantCount })
+                    : t("graph.recipientCounts", { nom: rec.nominationCount, claim: rec.claimantCount })}
                 </text>
               </g>
             );

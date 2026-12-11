@@ -37,3 +37,7 @@ ALERT_SMTP_USE_TLS = os.getenv("ALERT_SMTP_USE_TLS", "true").lower() == "true"
 ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "").strip()
 ALERT_TIMEOUT_SECONDS = max(1, int(os.getenv("ALERT_TIMEOUT_SECONDS", "5")))
 APP_PUBLIC_URL = os.getenv("APP_PUBLIC_URL", "http://localhost:5173").rstrip("/")
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small").strip()
+WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8").strip()
+WHISPER_CACHE_DIR = os.getenv("WHISPER_CACHE_DIR", "").strip() or None
+MAX_AUDIO_UPLOAD_BYTES = int(os.getenv("MAX_AUDIO_UPLOAD_BYTES", str(10 * 1024 * 1024)))

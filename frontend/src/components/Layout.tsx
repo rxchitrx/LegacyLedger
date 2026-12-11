@@ -9,25 +9,28 @@ import {
   Shield,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { LanguageSwitcher, useI18n } from "../i18n";
+import type { TranslationKey } from "../i18n/translations/en";
 import { GuidanceChatDrawer } from "./GuidanceChatDrawer";
 import { VetoBanner } from "./VetoBanner";
 
-const OWNER_NAV = [
-  { to: "/owner/estate", label: "My Assets", icon: Landmark },
-  { to: "/owner/documents", label: "Documents & Imports", icon: FolderLock },
-  { to: "/owner/alerts", label: "Asset Release", icon: Bell },
-  { to: "/owner/privacy", label: "Privacy & Activity", icon: Shield },
+const OWNER_NAV: { to: string; labelKey: TranslationKey; icon: typeof Landmark }[] = [
+  { to: "/owner/estate", labelKey: "nav.myAssets", icon: Landmark },
+  { to: "/owner/documents", labelKey: "nav.documentsAndImports", icon: FolderLock },
+  { to: "/owner/alerts", labelKey: "nav.assetRelease", icon: Bell },
+  { to: "/owner/privacy", labelKey: "nav.privacyAndActivity", icon: Shield },
 ];
 
-const CLAIMANT_NAV = [
-  { to: "/claimant/assets", label: "My Claims", icon: ClipboardList },
-  { to: "/claimant/documents", label: "Released Documents", icon: FolderLock },
-  { to: "/claimant/release-requests", label: "File Release Request", icon: FileText },
-  { to: "/claimant/privacy", label: "Privacy & Activity", icon: Shield },
+const CLAIMANT_NAV: { to: string; labelKey: TranslationKey; icon: typeof ClipboardList }[] = [
+  { to: "/claimant/assets", labelKey: "nav.myClaims", icon: ClipboardList },
+  { to: "/claimant/documents", labelKey: "nav.releasedDocuments", icon: FolderLock },
+  { to: "/claimant/release-requests", labelKey: "nav.fileReleaseRequest", icon: FileText },
+  { to: "/claimant/privacy", labelKey: "nav.privacyAndActivity", icon: Shield },
 ];
 
 export function Layout() {
   const { user, logout } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
 
   if (!user) return null;
@@ -48,7 +51,7 @@ export function Layout() {
           <div>
             <div className="px-6 py-5 border-b border-[#E4E4E7]">
               <div className="font-mono text-xs uppercase tracking-[0.2em] text-[#71717A]">
-                {user.role} PORTAL
+                {user.role === "OWNER" ? t("nav.ownerPortal") : t("nav.claimantPortal")}
               </div>
               <div className="mt-1 text-lg font-semibold tracking-tight text-[#09090B]">
                 LegacyLedger
@@ -56,7 +59,7 @@ export function Layout() {
             </div>
 
             <nav className="p-3 space-y-1">
-              {navItems.map(({ to, label, icon: Icon }) => (
+              {navItems.map(({ to, labelKey, icon: Icon }) => (
                 <NavLink
                   key={to}
                   to={to}
@@ -68,21 +71,22 @@ export function Layout() {
                     }`
                   }
                 >
-                  <Icon className="h-4 w-4 stroke-[1.5]" />
-                  <span>{label}</span>
+                  <Icon className="h-4 w-4 shrink-0 stroke-[1.5]" />
+                  <span>{t(labelKey)}</span>
                 </NavLink>
               ))}
             </nav>
           </div>
 
-          <div className="p-4 border-t border-[#E4E4E7]">
-            <div className="mb-3">
+          <div className="p-4 border-t border-[#E4E4E7] space-y-3">
+            <LanguageSwitcher />
+            <div className="pt-2 border-t border-[#E4E4E7]">
               <div className="text-sm font-medium text-[#09090B]">{user.display_name}</div>
               <div className="font-mono text-[11px] text-[#71717A]">@{user.username}</div>
             </div>
             <button onClick={handleLogout} className="btn-secondary w-full">
               <LogOut className="h-3.5 w-3.5" />
-              Sign Out
+              {t("nav.signOut")}
             </button>
           </div>
         </aside>

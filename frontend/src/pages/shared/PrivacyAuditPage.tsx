@@ -3,10 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { api } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { humanLabel } from "../../utils/labels";
+import { useI18n } from "../../i18n";
 import type { AuditLogResponse } from "../../types";
 
 export function PrivacyAuditPage() {
+  const { t, label, formatDateTime } = useI18n();
   const navigate = useNavigate();
   const { user, clearSession } = useAuth();
   const [audit, setAudit] = useState<AuditLogResponse | null>(null);
@@ -24,7 +25,7 @@ export function PrivacyAuditPage() {
       const res = await api.getPrivacyAudit();
       setAudit(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load activity");
+      setError(err instanceof Error ? err.message : t("privacy.loadError"));
     } finally {
       setLoading(false);
     }
@@ -59,14 +60,14 @@ export function PrivacyAuditPage() {
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-        setNotice("Your data export has been downloaded.");
+        setNotice(t("privacy.exportDownloaded"));
       } else {
-        setNotice("Your privacy request has been recorded.");
+        setNotice(t("privacy.requestRecorded"));
       }
       setReason("");
       await loadAudit();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Privacy request failed");
+      setError(err instanceof Error ? err.message : t("privacy.requestError"));
       await loadAudit();
     } finally {
       setSubmitting(false);
@@ -77,9 +78,9 @@ export function PrivacyAuditPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          ACCOUNT PRIVACY
+          {t("privacy.kicker")}
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Privacy &amp; Activity</h1>
+        <h1 className="text-2xl font-semibold tracking-tight mt-1">{t("privacy.title")}</h1>
       </div>
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -93,12 +94,12 @@ export function PrivacyAuditPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
         <form onSubmit={handleSubmit} className="card-ledger p-5 lg:col-span-1 space-y-4 h-fit">
           <div className="font-mono text-xs uppercase tracking-wider font-semibold">
-            Your Data Rights
+            {t("privacy.rightsHeading")}
           </div>
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              Request Type
+              {t("privacy.requestType")}
             </label>
             <select
               value={requestType}
@@ -108,14 +109,14 @@ export function PrivacyAuditPage() {
               }}
               className="input-ledger text-xs"
             >
-              <option value="DATA_EXPORT">Download My Data (JSON)</option>
-              <option value="DATA_ERASURE">Request Account Erasure</option>
+              <option value="DATA_EXPORT">{t("privacy.exportOption")}</option>
+              <option value="DATA_ERASURE">{t("privacy.erasureOption")}</option>
             </select>
           </div>
 
           <div>
             <label className="block font-mono text-[11px] uppercase text-[#52525B] mb-1">
-              Reason
+              {t("privacy.reason")}
             </label>
             <textarea
               required
@@ -123,67 +124,64 @@ export function PrivacyAuditPage() {
               rows={3}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Briefly explain your request..."
+              placeholder={t("privacy.reasonPlaceholder")}
               className="input-ledger text-sm"
             />
           </div>
 
           {requestType === "DATA_ERASURE" && (
             <div className="space-y-3 border border-amber-200 bg-amber-50 p-3 text-xs text-zinc-800">
-              <p>Your login will be permanently disabled. Your name and contact details will be anonymized.</p>
-              <p>{user?.role === "OWNER"
-                ? "Eligible assets and files in your editable asset vault will be deleted. Release records that require retention will be kept."
-                : "Your eligible claim proof files will be deleted. Owner documents and release certificates will be kept."}
-                {" "}Your audit trail will be retained under an account reference.</p>
+              <p>{t("privacy.erasureWarning1")}</p>
+              <p>{user?.role === "OWNER" ? t("privacy.erasureWarningOwner") : t("privacy.erasureWarningClaimant")}{" "}{t("privacy.erasureAuditRetained")}</p>
               <label className="flex items-start gap-2 font-medium">
                 <input type="checkbox" required checked={confirmed} disabled={submitting}
                   onChange={(event) => setConfirmed(event.target.checked)} />
-                I understand this permanently disables my login and erases my eligible data
+                {t("privacy.erasureConfirm")}
               </label>
             </div>
           )}
           <button type="submit" disabled={submitting || (requestType === "DATA_ERASURE" && !confirmed)} className="btn-primary w-full">
             {submitting
-              ? "Submitting…"
+              ? t("privacy.submitting")
               : requestType === "DATA_EXPORT"
-              ? "Download Data Export"
-              : "Submit Erasure Request"}
+              ? t("privacy.downloadExport")
+              : t("privacy.submitErasure")}
           </button>
           <p className="text-[11px] text-[#71717A] leading-relaxed">
-            An active claim or pending asset release can place your data on a retention hold.
+            {t("privacy.retentionNote")}
           </p>
         </form>
 
         <div className="card-ledger lg:col-span-2 overflow-hidden">
           <div className="px-4 py-3 bg-[#F8F8F9] border-b border-[#E4E4E7] flex items-center justify-between">
             <span className="font-mono text-xs uppercase tracking-wider font-semibold">
-              Recent Activity ({audit?.events.length ?? 0})
+              {t("privacy.recentActivityHeading", { count: audit?.events.length ?? 0 })}
             </span>
           </div>
 
           {loading ? (
-            <div className="p-6 font-mono text-xs text-[#71717A]">LOADING ACTIVITY...</div>
+            <div className="p-6 font-mono text-xs text-[#71717A]">{t("privacy.loadingActivity")}</div>
           ) : !audit || audit.events.length === 0 ? (
-            <div className="p-6 text-sm text-[#71717A]">No activity recorded yet.</div>
+            <div className="p-6 text-sm text-[#71717A]">{t("privacy.noActivity")}</div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#E4E4E7] font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
-                    <th className="py-2.5 px-4">Activity</th>
-                    <th className="py-2.5 px-4">Item</th>
-                    <th className="py-2.5 px-4">When</th>
+                    <th className="py-2.5 px-4">{t("privacy.colActivity")}</th>
+                    <th className="py-2.5 px-4">{t("privacy.colItem")}</th>
+                    <th className="py-2.5 px-4">{t("privacy.colWhen")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E4E4E7] text-xs">
                   {audit.events.map((ev) => (
                     <tr key={ev.event_id} className="hover:bg-[#F8F8F9]">
-                      <td className="py-2.5 px-4 font-medium text-[#09090B]">{humanLabel(ev.action)}</td>
+                      <td className="py-2.5 px-4 font-medium text-[#09090B]">{label(ev.action)}</td>
                       <td className="py-2.5 px-4 text-[#52525B]">
-                        {humanLabel(ev.target_type)} #{ev.target_ref}
+                        {label(ev.target_type)} #{ev.target_ref}
                       </td>
                       <td className="py-2.5 px-4 font-mono text-[#71717A] tabular-nums">
-                        {new Date(ev.occurred_at).toLocaleString()}
+                        {formatDateTime(ev.occurred_at)}
                       </td>
                     </tr>
                   ))}

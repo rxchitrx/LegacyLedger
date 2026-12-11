@@ -6,15 +6,8 @@ import { api, OWNER_RELEASE_VETOED } from "../../api/client";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { StepBar } from "../../components/StepBar";
-import { humanLabel } from "../../utils/labels";
+import { useI18n } from "../../i18n";
 import type { AlertOutcome, AlertSettings, AuditEvent, OwnerReleaseAlert, ReleaseSummaryResponse } from "../../types";
-
-const RELEASE_STEPS = [
-  { label: "Certificate Filed", hint: "Claimant uploads proof" },
-  { label: "Automated Check", hint: "Readability & owner name" },
-  { label: "2-Min Veto Window", hint: "Owner can cancel" },
-  { label: "Released / Vetoed", hint: "Final release outcome" },
-];
 
 function formatRemaining(deadlineIso: string | null, nowMs: number): string | null {
   if (!deadlineIso) return null;
@@ -33,6 +26,7 @@ function getReleaseStep(alert: OwnerReleaseAlert | undefined): { step: number; f
 }
 
 function SafetyAlertContacts({ locked }: { locked: boolean }) {
+  const { t, label } = useI18n();
   const [settings, setSettings] = useState<AlertSettings | null>(null);
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -61,9 +55,9 @@ function SafetyAlertContacts({ locked }: { locked: boolean }) {
     setResults([]);
     try {
       showSettings(await api.saveAlertSettings({ contact_email: email.trim() || null, contact_phone: phone.trim() || null }));
-      setNotice("Safety alert contacts saved.");
+      setNotice(t("ownerAlerts.contactsSaved"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save alert contacts.");
+      setError(err instanceof Error ? err.message : t("ownerAlerts.contactsSaveError"));
     } finally {
       setBusy(null);
     }
@@ -77,7 +71,7 @@ function SafetyAlertContacts({ locked }: { locked: boolean }) {
     try {
       setResults((await api.testSafetyAlert()).results);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send test alert.");
+      setError(err instanceof Error ? err.message : t("ownerAlerts.testAlertError"));
     } finally {
       setBusy(null);
     }
@@ -85,43 +79,47 @@ function SafetyAlertContacts({ locked }: { locked: boolean }) {
 
   return (
     <section className="card-ledger p-5">
-      <h2 className="mb-3 text-sm font-semibold">Safety Alert Contacts</h2>
+      <h2 className="mb-3 text-sm font-semibold">{t("ownerAlerts.contactsTitle")}</h2>
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
       {settings && (
         <>
           <div className="mb-4 flex flex-wrap gap-2 text-xs">
-            <span className="rounded border border-zinc-200 px-2 py-1">Email · {settings.smtp_configured ? "Live SMTP" : "Simulated"}</span>
-            <span className="rounded border border-zinc-200 px-2 py-1">WhatsApp / Webhook · {settings.webhook_configured ? "Live Webhook" : "Simulated"}</span>
+            <span className="rounded border border-zinc-200 px-2 py-1">
+              {label("EMAIL")} · {settings.smtp_configured ? t("ownerAlerts.liveSmtp") : t("ownerAlerts.simulated")}
+            </span>
+            <span className="rounded border border-zinc-200 px-2 py-1">
+              {label("WHATSAPP")} · {settings.webhook_configured ? t("ownerAlerts.liveWebhook") : t("ownerAlerts.simulated")}
+            </span>
           </div>
           <form onSubmit={save} className="space-y-3">
             <div className="grid gap-3 text-xs sm:grid-cols-2">
-              <label>Alert email
+              <label>{t("ownerAlerts.alertEmail")}
                 <input className="input-ledger mt-1" type="email" autoComplete="email" maxLength={254}
                   value={email} onChange={(event) => setEmail(event.target.value)} disabled={locked || busy !== null} />
               </label>
-              <label>Alert phone
+              <label>{t("ownerAlerts.alertPhone")}
                 <input className="input-ledger mt-1" type="tel" autoComplete="tel" maxLength={30}
                   value={phone} onChange={(event) => setPhone(event.target.value)} disabled={locked || busy !== null} />
               </label>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button className="btn-primary" type="submit" disabled={locked || busy !== null || !changed}>
-                {busy === "save" ? "Saving…" : "Save Contacts"}
+                {busy === "save" ? t("common.saving") : t("ownerAlerts.saveContacts")}
               </button>
               <button className="btn-secondary" type="button" disabled={busy !== null || changed} onClick={test}>
-                {busy === "test" ? "Sending…" : "Send Test Alert"}
+                {busy === "test" ? t("ownerAlerts.sending") : t("ownerAlerts.sendTestAlert")}
               </button>
-              {changed && <span className="text-xs text-zinc-600">Save your contacts before testing.</span>}
-              {locked && <span className="text-xs text-zinc-600">Contacts are locked after asset release.</span>}
+              {changed && <span className="text-xs text-zinc-600">{t("ownerAlerts.saveBeforeTesting")}</span>}
+              {locked && <span className="text-xs text-zinc-600">{t("ownerAlerts.contactsLocked")}</span>}
             </div>
           </form>
           {notice && <p role="status" className="mt-3 text-sm">{notice}</p>}
           {results.length > 0 && (
-            <ul aria-label="Test alert results" aria-live="polite" className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200 text-xs">
+            <ul aria-label={t("ownerAlerts.testAlertResults")} aria-live="polite" className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200 text-xs">
               {results.map((outcome) => (
                 <li key={outcome.channel} className="py-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{humanLabel(outcome.channel)}</span>
+                    <span className="font-medium">{label(outcome.channel)}</span>
                     <StatusBadge status={outcome.status} />
                   </div>
                   <p className="mt-1 break-words text-zinc-600">{outcome.delivery_detail}</p>
@@ -136,6 +134,7 @@ function SafetyAlertContacts({ locked }: { locked: boolean }) {
 }
 
 export function OwnerAlertsPage() {
+  const { t, label, formatDateTime } = useI18n();
   const [alerts, setAlerts] = useState<OwnerReleaseAlert[]>([]);
   const [summary, setSummary] = useState<ReleaseSummaryResponse | null>(null);
   const [recentEvents, setRecentEvents] = useState<AuditEvent[]>([]);
@@ -146,6 +145,13 @@ export function OwnerAlertsPage() {
   const [reactivating, setReactivating] = useState(false);
   const [estateStatus, setEstateStatus] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(Date.now());
+
+  const releaseSteps = [
+    { label: t("ownerAlerts.step1Label"), hint: t("ownerAlerts.step1Hint") },
+    { label: t("ownerAlerts.step2Label"), hint: t("ownerAlerts.step2Hint") },
+    { label: t("ownerAlerts.step3Label"), hint: t("ownerAlerts.step3Hint") },
+    { label: t("ownerAlerts.step4Label"), hint: t("ownerAlerts.step4Hint") },
+  ];
 
   const loadAll = async () => {
     try {
@@ -160,7 +166,7 @@ export function OwnerAlertsPage() {
       setEstateStatus(estateRes.estate?.status ?? null);
       setRecentEvents(auditRes.events.slice(0, 6));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load release information");
+      setError(err instanceof Error ? err.message : t("ownerAlerts.loadError"));
     } finally {
       setLoading(false);
     }
@@ -184,9 +190,9 @@ export function OwnerAlertsPage() {
     setNotice(null);
     try {
       await api.vetoReleaseRequest(requestId);
-      setNotice("Release blocked. You can edit your asset vault again.");
+      setNotice(t("veto.blockedFeedback"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to exercise veto");
+      setError(err instanceof Error ? err.message : t("veto.failed"));
     } finally {
       setBusyId(null);
     }
@@ -198,10 +204,10 @@ export function OwnerAlertsPage() {
     setNotice(null);
     try {
       await api.reactivateEstate();
-      setNotice("Asset vault restored to Active. Future release requests can be filed when needed.");
+      setNotice(t("ownerAlerts.restoredNotice"));
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reactivate the asset vault");
+      setError(err instanceof Error ? err.message : t("ownerAlerts.reactivateError"));
     } finally {
       setReactivating(false);
     }
@@ -214,18 +220,18 @@ export function OwnerAlertsPage() {
     <div>
       <div className="border-b border-[#E4E4E7] pb-4 mb-6">
         <div className="font-mono text-[11px] uppercase tracking-wider text-[#71717A]">
-          ASSET SAFETY &amp; RELEASE
+          {t("ownerAlerts.kicker")}
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Asset Release</h1>
+        <h1 className="text-2xl font-semibold tracking-tight mt-1">{t("ownerAlerts.title")}</h1>
         <p className="mt-1 text-xs text-[#71717A]">
-          If someone submits a death certificate for your asset vault, you’ll be alerted here with a 2-minute window to block it.
+          {t("ownerAlerts.subtitle")}
         </p>
       </div>
 
       {estateStatus === "DISPUTED" ? (
         <div className="card-ledger p-4 mb-6 flex flex-wrap items-center justify-between gap-4 text-sm">
           <div>
-            <strong>Release blocked.</strong> The veto window is closed and you can edit your asset vault. Restore Active status whenever you want future claims to be eligible again.
+            <strong>{t("ownerAssets.releaseBlocked")}.</strong> {t("ownerAlerts.disputedNotice")}
           </div>
           <button
             type="button"
@@ -233,10 +239,10 @@ export function OwnerAlertsPage() {
             onClick={handleReactivate}
             className="btn-secondary shrink-0"
           >
-            {reactivating ? "Restoring…" : "Restore Active Status"}
+            {reactivating ? t("ownerAlerts.restoring") : t("ownerAlerts.restoreActive")}
           </button>
         </div>
-      ) : latest && <StepBar steps={RELEASE_STEPS} currentStep={step} failed={failed} />}
+      ) : latest && <StepBar steps={releaseSteps} currentStep={step} failed={failed} />}
 
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
@@ -247,17 +253,16 @@ export function OwnerAlertsPage() {
       )}
 
       {loading ? (
-        <div className="font-mono text-xs text-[#71717A]">LOADING RELEASE STATUS...</div>
+        <div className="font-mono text-xs text-[#71717A]">{t("ownerAlerts.loading")}</div>
       ) : (
         <div className="space-y-8">
-          {/* Active & Historical Release Requests */}
           <div>
             <h2 className="font-mono text-xs uppercase tracking-wider font-semibold mb-3">
-              Release Requests Against Your Assets ({alerts.length})
+              {t("ownerAlerts.requestsHeading", { count: alerts.length })}
             </h2>
             {alerts.length === 0 ? (
               <div className="card-ledger p-6 text-sm text-[#71717A]">
-                Your asset vault is active and private. No release requests have been filed.
+                {t("ownerAlerts.noRequests")}
               </div>
             ) : (
               <div className="space-y-4">
@@ -273,11 +278,11 @@ export function OwnerAlertsPage() {
                       <div className="px-5 py-4 bg-[#F8F8F9] border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
                           <span className="font-semibold text-sm">
-                            Filed by {alert.claimant_name}
+                            {t("veto.filedBy", { name: alert.claimant_name })}
                           </span>
                           <StatusBadge status={alert.status} />
                           <span className="font-mono text-[11px] text-[#52525B]">
-                            Certificate: {humanLabel(alert.certificate_check_outcome)}
+                            {t("ownerAlerts.certificateOutcome", { outcome: label(alert.certificate_check_outcome) })}
                           </span>
                         </div>
 
@@ -289,15 +294,15 @@ export function OwnerAlertsPage() {
                             className="btn-primary"
                           >
                             <ShieldAlert className="h-3.5 w-3.5" />
-                            {busyId === alert.request_id ? "Blocking…" : "I’m alive. Block release"}
+                            {busyId === alert.request_id ? t("veto.blocking") : t("veto.blockRelease")}
                           </button>
                         )}
                       </div>
 
                       <div className="space-y-2 border-b border-zinc-200 px-5 py-3 text-sm">
-                        <p className="break-all font-medium">{alert.certificate_filename || "Death certificate"}</p>
+                        <p className="break-all font-medium">{alert.certificate_filename || label("DEATH_CERTIFICATE")}</p>
                         {alert.check_reason && <p className="text-xs text-zinc-600">{alert.check_reason}</p>}
-                        <DocumentActions previewLabel="Preview Certificate" file={{
+                        <DocumentActions previewLabel={t("ownerAlerts.previewCertificate")} file={{
                           document_id: alert.certificate_document_id, filename: alert.certificate_filename,
                           document_type: "DEATH_CERTIFICATE", source_kind: "RELEASE_CERTIFICATE",
                           uploader_name: alert.claimant_name,
@@ -307,34 +312,34 @@ export function OwnerAlertsPage() {
                       <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                         <div className="space-y-2">
                           <div className="flex justify-between border-b border-[#E4E4E7] pb-1.5">
-                            <span className="text-[#71717A]">Safety Window Started</span>
+                            <span className="text-[#71717A]">{t("ownerAlerts.windowStarted")}</span>
                             <span className="font-mono tabular-nums">
-                              {alert.veto_started_at ? new Date(alert.veto_started_at).toLocaleString() : "—"}
+                              {formatDateTime(alert.veto_started_at)}
                             </span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-[#71717A]">Safety Window Ends</span>
+                            <span className="text-[#71717A]">{t("ownerAlerts.windowEnds")}</span>
                             <span className="font-mono tabular-nums">
-                              {alert.status === "CANCELLED_BY_VETO" ? "Closed by veto"
-                                : alert.veto_deadline_at ? new Date(alert.veto_deadline_at).toLocaleString()
+                              {alert.status === "CANCELLED_BY_VETO" ? t("ownerAlerts.closedByVeto")
+                                : alert.veto_deadline_at ? formatDateTime(alert.veto_deadline_at)
                                 : alert.status === "PENDING" && alert.certificate_check_outcome === "PASSED"
-                                ? "Not started yet" : "—"}
+                                ? t("ownerAlerts.notStartedYet") : "—"}
                             </span>
                           </div>
                         </div>
 
                         <div>
                           <div className="font-mono text-[10px] uppercase tracking-wider text-[#52525B] mb-2">
-                            Alerts Sent
+                            {t("ownerAlerts.alertsSent")}
                           </div>
                           {alert.notifications.length === 0 ? (
-                            <p className="text-[#71717A]">No alerts sent.</p>
+                            <p className="text-[#71717A]">{t("ownerAlerts.noAlertsSent")}</p>
                           ) : (
                             <div className="border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
                               {alert.notifications.map((n) => (
                                 <div key={n.notification_id} className="px-3 py-2">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="font-medium text-[#09090B]">{humanLabel(n.channel)}</span>
+                                    <span className="font-medium text-[#09090B]">{label(n.channel)}</span>
                                     <StatusBadge status={n.status} />
                                   </div>
                                   {n.delivery_detail && <p className="mt-1 break-words text-zinc-600">{n.delivery_detail}</p>}
@@ -353,30 +358,31 @@ export function OwnerAlertsPage() {
 
           <SafetyAlertContacts locked={estateStatus === "RELEASE_APPROVED" || estateStatus === "ARCHIVED"} />
 
-          {/* Merged Asset Release Summary Table */}
           {summary && summary.items.length > 0 && (
             <div>
               <h2 className="font-mono text-xs uppercase tracking-wider font-semibold mb-3">
-                Asset Release Breakdown ({summary.items.length})
+                {t("ownerAlerts.breakdownHeading", { count: summary.items.length })}
               </h2>
               <div className="card-ledger overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-[#F8F8F9] border-b border-[#E4E4E7] font-mono text-[10px] uppercase tracking-wider text-[#52525B]">
-                      <th className="py-3 px-4">Asset</th>
-                      <th className="py-3 px-4">Institution</th>
-                      <th className="py-3 px-4">Account Mask</th>
-                      <th className="py-3 px-4">Release Outcome</th>
-                      <th className="py-3 px-4">Claim Status</th>
+                      <th className="py-3 px-4">{t("summary.colAsset")}</th>
+                      <th className="py-3 px-4">{t("summary.colInstitution")}</th>
+                      <th className="py-3 px-4">{t("summary.colAccountMask")}</th>
+                      <th className="py-3 px-4">{t("summary.colOutcome")}</th>
+                      <th className="py-3 px-4">{t("summary.colClaimStatus")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E4E4E7] text-xs">
                     {summary.items.map((item) => (
                       <tr key={`${item.asset_id}-${item.workflow_id ?? "none"}`} className="hover:bg-[#F8F8F9]">
                         <td className="py-3 px-4 font-medium">
-                          <div>{humanLabel(item.asset_type)}</div>
+                          <div>{label(item.asset_type)}</div>
                           {item.claimant_name && (
-                            <div className="text-[11px] font-normal text-[#71717A]">Claimant: {item.claimant_name}</div>
+                            <div className="text-[11px] font-normal text-[#71717A]">
+                              {t("ownerAlerts.claimantPrefix", { name: item.claimant_name })}
+                            </div>
                           )}
                         </td>
                         <td className="py-3 px-4 text-[#52525B]">{item.institution_name}</td>
@@ -390,12 +396,12 @@ export function OwnerAlertsPage() {
                               )}
                             </div>
                           ) : (
-                            <span className="text-[#71717A]">Not released yet</span>
+                            <span className="text-[#71717A]">{t("ownerAlerts.notReleasedYet")}</span>
                           )}
                         </td>
                         <td className="py-3 px-4">
                           {item.workflow_status ? (
-                            <StatusBadge status={humanLabel(item.workflow_status)} />
+                            <StatusBadge status={item.workflow_status} />
                           ) : (
                             <span className="text-[#71717A]">—</span>
                           )}
@@ -408,28 +414,27 @@ export function OwnerAlertsPage() {
             </div>
           )}
 
-          {/* Compact Recent Asset Activity Timeline */}
           {recentEvents.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-mono text-xs uppercase tracking-wider font-semibold">
-                  Recent Asset Activity
+                  {t("ownerAlerts.recentActivity")}
                 </h2>
                 <Link to="/owner/privacy" className="font-mono text-[11px] underline text-[#52525B] hover:text-[#09090B]">
-                  Full audit log
+                  {t("ownerAlerts.fullAuditLog")}
                 </Link>
               </div>
               <div className="card-ledger divide-y divide-[#E4E4E7]">
                 {recentEvents.map((ev) => (
                   <div key={ev.event_id} className="px-4 py-2.5 flex items-center justify-between gap-4 text-xs">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="font-medium text-[#09090B]">{humanLabel(ev.action)}</span>
+                      <span className="font-medium text-[#09090B]">{label(ev.action)}</span>
                       <span className="font-mono text-[10px] text-[#71717A] truncate">
-                        {humanLabel(ev.target_type)} #{ev.target_ref}
+                        {label(ev.target_type)} #{ev.target_ref}
                       </span>
                     </div>
                     <span className="font-mono text-[10px] text-[#71717A] tabular-nums shrink-0">
-                      {new Date(ev.occurred_at).toLocaleString()}
+                      {formatDateTime(ev.occurred_at)}
                     </span>
                   </div>
                 ))}
